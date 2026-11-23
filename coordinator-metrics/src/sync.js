@@ -247,13 +247,14 @@ async function syncClient(client, kind) {
     // full sync always refreshes them; the hourly top-up refreshes them
     // too since they're small and a new job appearing mid-day is exactly
     // the kind of thing that would otherwise read as "Unknown role".
-    const [interviews, jobs, departments, stages] = await Promise.all([
+    const [interviews, jobs, departments, stages, stageGroups] = await Promise.all([
       ashby.listInterviews(client),
       ashby.listJobs(client),
       ashby.listDepartments(client),
       ashby.listInterviewStages(client),
+      ashby.listInterviewStageGroups(client),
     ]);
-    store.writeReference(client.id, { interviews, jobs, departments, stages });
+    store.writeReference(client.id, { interviews, jobs, departments, stages, stageGroups });
 
     await ashby.listInterviewSchedules(
       client,

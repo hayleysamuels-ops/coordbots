@@ -172,7 +172,27 @@ async function listInterviewStages(client) {
   return stages;
 }
 
+/**
+ * The org's interview stage groups, in pipeline order. Stages from every
+ * plan point at one of these through `interviewStageGroupId` (confirmed
+ * live on Luminai: "Technical Interview" sits in "Skills Assessment",
+ * "Onsite Interview" in "Onsite").
+ *
+ * Optional by design: an org that doesn't use groups, or a key without
+ * the permission, returns nothing here and turnaround falls back to
+ * individual stage titles rather than failing the sync.
+ */
+async function listInterviewStageGroups(client) {
+  try {
+    return await fetchAllPages(client, "interviewStageGroup.list", {});
+  } catch (err) {
+    console.warn(`[ashby:${client.id}] interviewStageGroup.list failed, grouping by stage title instead: ${err.message}`);
+    return [];
+  }
+}
+
 module.exports = {
+  listInterviewStageGroups,
   ashbyPost,
   fetchAllPages,
   listInterviews,

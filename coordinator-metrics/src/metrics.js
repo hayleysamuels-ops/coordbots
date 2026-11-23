@@ -416,9 +416,11 @@ const selectTimeToSchedule = db.prepare(`
  */
 const selectTurnaround = db.prepare(`
   SELECT s.id, s.scheduled_by_name, st.entered_at, MIN(e.created_at) AS booked_at,
-         COALESCE(st.title, stg.title) AS stage_title
+         COALESCE(st.title, stg.title) AS stage_title,
+         grp.title AS group_title, grp.sort_order AS group_order
   FROM schedules s
-  LEFT JOIN stages stg ON stg.client_id = s.client_id AND stg.id = s.interview_stage_id
+  LEFT JOIN stages stg       ON stg.client_id = s.client_id AND stg.id = s.interview_stage_id
+  LEFT JOIN stage_groups grp ON grp.client_id = s.client_id AND grp.id = stg.group_id
   JOIN events e ON e.client_id = s.client_id AND e.schedule_id = s.id
   JOIN application_stages st
     ON st.client_id = s.client_id AND st.application_id = s.application_id AND st.stage_id = s.interview_stage_id
@@ -647,52 +649,93 @@ function sliceByWindow(samples, fromIso, toIso) {
   return samples.filter((s) => s.at >= fromIso && s.at < toIso);
 }
 
-// A stage needs this many bookings in the window to get its own row;
+// A row needs this many bookings in the window to stand on its own;
 // smaller ones are pooled into "Other stages" so one slow booking cannot
 // headline a stage.
 const STAGE_MIN_SAMPLE = 5;
 
 /**
- * Booking turnaround split by interview stage, for the drill-down under
- * the Results tile. Each row also carries the overall median WITHOUT that
- * stage, which is the direct answer to "is the onsite making the whole
- * number look slow?". Sorted by bookings, never by speed — this explains
- * one client's number, it is not a ranking of stages.
+ * Booking turnaround split by interview stage GROUP where the client uses
+ * Ashby's stage groups, and by stage title where it doesn't, for the
+ * drill-down under the Results tile.
+ *
+ * Grouping is the point: each job's plan names the same round its own way
+ * ("Onsite Interview", "Onsite", "Final Round"), which scatters one round
+ * across rows too small to read. The group lines them up. A stage with no
+ * group keeps its own title. Each row lists the stage names inside it, so
+ * nothing is merged out of sight.
+ *
+ * Each row also carries the overall median WITHOUT it — the direct answer
+ * to "is the onsite making the whole number look slow?". Grouped rows run
+ * in pipeline order; ungrouped ones follow by bookings. Never by speed:
+ * this explains one client's number, it does not rank stages.
  */
 function turnaroundByStage(samples) {
   if (samples.length === 0) return [];
   const groups = new Map();
   for (const s of samples) {
-    if (!groups.has(s.stage)) groups.set(s.stage, []);
-    groups.get(s.stage).push(s.value);
+    const key = s.group ? `g:${s.group}` : `s:${s.stage}`;
+    if (!groups.has(key)) {
+      groups.set(key, { label: s.group || s.stage, grouped: Boolean(s.group), order: s.groupOrder, values: [], stages: new Map() });
+    }
+    const g = groups.get(key);
+    g.values.push(s.value);
+    g.stages.set(s.stage, (g.stages.get(s.stage) || 0) + 1);
+    s.__key = key;
   }
+
   const rows = [];
   const other = [];
-  let otherStages = 0;
-  for (const [stage, values] of groups) {
-    if (values.length >= STAGE_MIN_SAMPLE) rows.push({ stage, values });
+  let otherCount = 0;
+  const pooled = new Set();
+  for (const [key, g] of groups) {
+    if (g.values.length >= STAGE_MIN_SAMPLE) rows.push({ key, ...g });
     else {
-      other.push(...values);
-      otherStages += 1;
+      other.push(...g.values);
+      otherCount += 1;
+      pooled.add(key);
     }
   }
-  if (other.length) rows.push({ stage: `Other stages (${otherStages}, under ${STAGE_MIN_SAMPLE} bookings each)`, values: other, other: true });
+  if (other.length) {
+    rows.push({
+      key: "__other__",
+      label: `Other stages (${otherCount}, under ${STAGE_MIN_SAMPLE} bookings each)`,
+      values: other,
+      other: true,
+      stages: new Map(),
+    });
+  }
 
   const r1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
-  return rows
-    .map((row) => {
-      const rest = samples.filter((s) => (row.other ? groups.get(s.stage).length >= STAGE_MIN_SAMPLE : s.stage !== row.stage)).map((s) => s.value);
-      return {
-        stage: row.stage,
-        other: Boolean(row.other),
-        sample: row.values.length,
-        share: Math.round((row.values.length / samples.length) * 1000) / 10,
-        medianHours: r1(median(row.values)),
-        p90Hours: r1(percentile(row.values, 90)),
-        medianWithoutHours: rest.length ? r1(median(rest)) : null,
-      };
-    })
-    .sort((a, b) => (a.other !== b.other ? (a.other ? 1 : -1) : b.sample - a.sample));
+  const out = rows.map((row) => {
+    const rest = samples
+      .filter((s) => (row.other ? !pooled.has(s.__key) : s.__key !== row.key))
+      .map((s) => s.value);
+    return {
+      stage: row.label,
+      grouped: Boolean(row.grouped),
+      other: Boolean(row.other),
+      // The stage names behind a group row, most bookings first.
+      stages: row.grouped
+        ? [...row.stages.entries()].sort((a, b) => b[1] - a[1]).map(([title, count]) => ({ title, count }))
+        : [],
+      order: row.order ?? null,
+      sample: row.values.length,
+      share: Math.round((row.values.length / samples.length) * 1000) / 10,
+      medianHours: r1(median(row.values)),
+      p90Hours: r1(percentile(row.values, 90)),
+      medianWithoutHours: rest.length ? r1(median(rest)) : null,
+    };
+  });
+  for (const s of samples) delete s.__key;
+
+  const rank = (r) => (r.other ? 2 : r.grouped ? 0 : 1);
+  return out.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (a.grouped && b.grouped ? (a.order ?? 999) - (b.order ?? 999) : 0) ||
+      b.sample - a.sample
+  );
 }
 
 /**
@@ -778,7 +821,13 @@ function buildResultSamples(client, keep, inWindow) {
     if (!keep(row.scheduled_by_name) || !inWindow(row.booked_at)) continue;
     const value = businessHoursBetween(row.entered_at, row.booked_at, tz, hours);
     if (value == null) continue;
-    turnaround.push({ at: row.booked_at, value, stage: row.stage_title || "Unknown stage" });
+    turnaround.push({
+      at: row.booked_at,
+      value,
+      stage: row.stage_title || "Unknown stage",
+      group: row.group_title || null,
+      groupOrder: row.group_order == null ? null : Number(row.group_order),
+    });
   }
 
   // Stage gaps: order each application's interviewed stages by their own

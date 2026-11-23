@@ -214,6 +214,30 @@ try {
   console.warn("[db] could not check/add scheduled_by_email:", err.message);
 }
 
+// Stage groups: Ashby's org-wide buckets ("Onsite", "Skills Assessment")
+// that each plan's stages point at. Different plans name the same round
+// differently — "Onsite Interview", "Onsite", "Final Round" — and the group
+// is what lines them up. Also added after the stages table shipped.
+db.exec(`
+CREATE TABLE IF NOT EXISTS stage_groups (
+  client_id   TEXT NOT NULL,
+  id          TEXT NOT NULL,
+  title       TEXT,
+  stage_type  TEXT,
+  sort_order  INTEGER,
+  PRIMARY KEY (client_id, id)
+);
+`);
+try {
+  const columns = db.prepare(`PRAGMA table_info(stages)`).all().map((c) => c.name);
+  if (!columns.includes("group_id")) {
+    db.exec(`ALTER TABLE stages ADD COLUMN group_id TEXT`);
+    console.log("[db] added stages.group_id");
+  }
+} catch (err) {
+  console.warn("[db] could not check/add stages.group_id:", err.message);
+}
+
 // --- Writes ----------------------------------------------------------------
 
 const upsertSchedule = db.prepare(`
@@ -269,8 +293,14 @@ const upsertDepartment = db.prepare(`
 `);
 
 const upsertStage = db.prepare(`
-  INSERT INTO stages (client_id, id, title, type) VALUES (?, ?, ?, ?)
-  ON CONFLICT (client_id, id) DO UPDATE SET title = excluded.title, type = excluded.type
+  INSERT INTO stages (client_id, id, title, type, group_id) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (client_id, id) DO UPDATE SET title = excluded.title, type = excluded.type, group_id = excluded.group_id
+`);
+
+const upsertStageGroup = db.prepare(`
+  INSERT INTO stage_groups (client_id, id, title, stage_type, sort_order) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (client_id, id) DO UPDATE SET
+    title = excluded.title, stage_type = excluded.stage_type, sort_order = excluded.sort_order
 `);
 
 const upsertApplication = db.prepare(`
@@ -410,13 +440,16 @@ const writeApplicationPage = transaction((clientId, applications) => {
   }
 });
 
-const writeReference = transaction((clientId, { interviews, jobs, departments, stages }) => {
+const writeReference = transaction((clientId, { interviews, jobs, departments, stages, stageGroups }) => {
   for (const i of interviews || []) upsertInterview.run(clientId, i.id, i.title || null, i.isDebrief ? 1 : 0);
   for (const j of jobs || []) {
     upsertJob.run(clientId, j.id, j.title || null, j.status || null, j.departmentId || null, j.openedAt || null, j.closedAt || null);
   }
   for (const d of departments || []) upsertDepartment.run(clientId, d.id, d.name || null);
-  for (const s of stages || []) upsertStage.run(clientId, s.id, s.title || null, s.type || null);
+  for (const s of stages || []) upsertStage.run(clientId, s.id, s.title || null, s.type || null, s.interviewStageGroupId || null);
+  for (const g of stageGroups || []) {
+    upsertStageGroup.run(clientId, g.id, g.title || null, g.stageType || null, Number.isFinite(g.order) ? g.order : null);
+  }
 });
 
 function setMeta(clientId, key, value) {

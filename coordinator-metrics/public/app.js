@@ -228,7 +228,19 @@ function turnaroundStagePanel(current, prior, label) {
     const was = priorByStage.get(r.stage);
     const delta = was && was.medianHours != null && r.medianHours != null ? Math.round((r.medianHours - was.medianHours) * 10) / 10 : null;
     return el("tr", { class: slower ? "drill-slow" : null }, [
-      el("td", { class: r.other ? "muted" : "lead", text: r.stage }),
+      el("td", { class: r.other ? "muted" : "lead" }, [
+        r.stage,
+        // The stage names a group row is made of, so nothing is merged
+        // out of sight. Skipped when the group holds one identically
+        // named stage — that would just repeat the row label.
+        r.grouped && r.stages && r.stages.length && !(r.stages.length === 1 && r.stages[0].title === r.stage)
+          ? el("div", {
+              class: "drill-stages",
+              text: r.stages.slice(0, 4).map((x) => `${x.title} (${num(x.count)})`).join(" · ") +
+                (r.stages.length > 4 ? ` · +${r.stages.length - 4} more` : ""),
+            })
+          : null,
+      ]),
       el("td", { class: "num", text: `${num(r.sample)} (${num(r.share)}%)` }),
       el("td", { class: "num" }, [
         bh(r.medianHours),
@@ -255,6 +267,12 @@ function turnaroundStagePanel(current, prior, label) {
   return el("div", { class: "drill", id: "turnaround-by-stage" }, [
     el("div", { class: "drill-head" }, [
       el("h3", { text: "Booking turnaround by interview stage" }),
+      rows.some((r) => r.grouped)
+        ? el("p", {
+            class: "section-note",
+            text: "Grouped by this client's Ashby stage groups, so the same round named differently across job plans counts together. Stages outside a group are listed on their own.",
+          })
+        : null,
       el("p", { class: "section-note", text: `${label[0].toUpperCase()}${label.slice(1)}, this scope. Stages slower than the overall median of ${bh(overall)} are marked. ▲/▼ is the change in that stage's median since the previous period.` }),
     ]),
     el("p", { class: "drill-finding", text: finding }),
@@ -262,7 +280,7 @@ function turnaroundStagePanel(current, prior, label) {
       el("table", {}, [
         el("thead", {}, [
           el("tr", {}, [
-            el("th", { text: "Stage" }),
+            el("th", { text: rows.some((r) => r.grouped) ? "Stage group" : "Stage" }),
             el("th", { class: "num", text: "Bookings" }),
             el("th", { class: "num", text: "Median" }),
             el("th", { class: "num", text: "90th pct" }),

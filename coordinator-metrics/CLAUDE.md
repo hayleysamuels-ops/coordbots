@@ -613,8 +613,18 @@ is the short list of things that look wrong and are not.
   key column is "overall median WITHOUT this stage".** That is the direct
   answer to "is the onsite or work trial making us look slow?", which a
   per-stage median alone leaves to mental arithmetic. Rows are ordered by
-  bookings, never by speed, and stages under 5 bookings are pooled into
-  "Other stages" so one slow booking can't headline a stage. It explains
+  pipeline (stage-group order), then bookings — never by speed — and rows
+  under 5 bookings are pooled into "Other stages" so one slow booking
+  can't headline a stage.
+
+  Rows are Ashby **stage groups** where the client uses them
+  (`interviewStageGroup.list`, linked by each stage's
+  `interviewStageGroupId`), and stage titles where it doesn't. Every job
+  plan names the same round its own way — "Onsite Interview", "Onsite",
+  "Final Round" — which scattered one round across rows too small to
+  read. Each group row lists its member stage names, so nothing is merged
+  out of sight. The group call is optional: if it fails, the sync goes on
+  and rows fall back to stage titles. It explains
   one client's number against itself; don't add it to the Overview or
   compare stages across clients (see Results, not comparable).
 

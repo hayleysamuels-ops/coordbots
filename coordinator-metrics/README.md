@@ -118,6 +118,11 @@ Stages slower than the overall median are marked, and each stage's change
 since the previous period is shown beside its median. Stages with fewer
 than 5 bookings in the window are pooled into "Other stages".
 
+Where a client uses Ashby **stage groups**, rows are groups, in pipeline
+order, with the stage names inside each listed underneath, so the same
+round named differently across job plans counts together. Stages outside
+a group keep their own row.
+
 ## Roles
 
 **A role is one Ashby job record, keyed by job id — never by title.** The

@@ -1412,4 +1412,5 @@ details.data-quality .notice { margin-top: 12px; border-left-color: var(--border
 .drill .table-wrap { max-width: 100%; }
 .drill th:last-child { white-space: normal; }
 .drill-slow td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+.drill-stages { font-size: 12px; font-weight: 400; color: var(--text-secondary); margin-top: 2px; }
 .drill-was { font-size: 11px; color: var(--text-muted); }
