@@ -415,8 +415,10 @@ const selectTimeToSchedule = db.prepare(`
  * creates the schedule and the event in the same instant.
  */
 const selectTurnaround = db.prepare(`
-  SELECT s.id, s.scheduled_by_name, st.entered_at, MIN(e.created_at) AS booked_at
+  SELECT s.id, s.scheduled_by_name, st.entered_at, MIN(e.created_at) AS booked_at,
+         COALESCE(st.title, stg.title) AS stage_title
   FROM schedules s
+  LEFT JOIN stages stg ON stg.client_id = s.client_id AND stg.id = s.interview_stage_id
   JOIN events e ON e.client_id = s.client_id AND e.schedule_id = s.id
   JOIN application_stages st
     ON st.client_id = s.client_id AND st.application_id = s.application_id AND st.stage_id = s.interview_stage_id
@@ -645,12 +647,61 @@ function sliceByWindow(samples, fromIso, toIso) {
   return samples.filter((s) => s.at >= fromIso && s.at < toIso);
 }
 
+// A stage needs this many bookings in the window to get its own row;
+// smaller ones are pooled into "Other stages" so one slow booking cannot
+// headline a stage.
+const STAGE_MIN_SAMPLE = 5;
+
+/**
+ * Booking turnaround split by interview stage, for the drill-down under
+ * the Results tile. Each row also carries the overall median WITHOUT that
+ * stage, which is the direct answer to "is the onsite making the whole
+ * number look slow?". Sorted by bookings, never by speed — this explains
+ * one client's number, it is not a ranking of stages.
+ */
+function turnaroundByStage(samples) {
+  if (samples.length === 0) return [];
+  const groups = new Map();
+  for (const s of samples) {
+    if (!groups.has(s.stage)) groups.set(s.stage, []);
+    groups.get(s.stage).push(s.value);
+  }
+  const rows = [];
+  const other = [];
+  let otherStages = 0;
+  for (const [stage, values] of groups) {
+    if (values.length >= STAGE_MIN_SAMPLE) rows.push({ stage, values });
+    else {
+      other.push(...values);
+      otherStages += 1;
+    }
+  }
+  if (other.length) rows.push({ stage: `Other stages (${otherStages}, under ${STAGE_MIN_SAMPLE} bookings each)`, values: other, other: true });
+
+  const r1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
+  return rows
+    .map((row) => {
+      const rest = samples.filter((s) => (row.other ? groups.get(s.stage).length >= STAGE_MIN_SAMPLE : s.stage !== row.stage)).map((s) => s.value);
+      return {
+        stage: row.stage,
+        other: Boolean(row.other),
+        sample: row.values.length,
+        share: Math.round((row.values.length / samples.length) * 1000) / 10,
+        medianHours: r1(median(row.values)),
+        p90Hours: r1(percentile(row.values, 90)),
+        medianWithoutHours: rest.length ? r1(median(rest)) : null,
+      };
+    })
+    .sort((a, b) => (a.other !== b.other ? (a.other ? 1 : -1) : b.sample - a.sample));
+}
+
 /**
  * One Results block for a window. `null` for a metric means "not enough
  * data to say", which the UI renders as a dash rather than a zero.
  */
 function resultsForWindow(samples, cancellations, events, fromIso, toIso) {
-  const turnaround = sliceByWindow(samples.turnaround, fromIso, toIso).map((s) => s.value);
+  const turnaroundSamples = sliceByWindow(samples.turnaround, fromIso, toIso);
+  const turnaround = turnaroundSamples.map((s) => s.value);
   const gaps = sliceByWindow(samples.stageGaps, fromIso, toIso);
   const rounds = sliceByWindow(samples.reschedules, fromIso, toIso);
 
@@ -684,6 +735,7 @@ function resultsForWindow(samples, cancellations, events, fromIso, toIso) {
       medianHours: turnaround.length ? Math.round(median(turnaround) * 10) / 10 : null,
       p90Hours: turnaround.length ? Math.round(percentile(turnaround, 90) * 10) / 10 : null,
       sample: turnaround.length,
+      byStage: turnaroundByStage(turnaroundSamples),
     },
     stageGap: {
       medianDays: gaps.length ? Math.round(median(gaps.map((g) => g.value)) * 10) / 10 : null,
@@ -726,7 +778,7 @@ function buildResultSamples(client, keep, inWindow) {
     if (!keep(row.scheduled_by_name) || !inWindow(row.booked_at)) continue;
     const value = businessHoursBetween(row.entered_at, row.booked_at, tz, hours);
     if (value == null) continue;
-    turnaround.push({ at: row.booked_at, value });
+    turnaround.push({ at: row.booked_at, value, stage: row.stage_title || "Unknown stage" });
   }
 
   // Stage gaps: order each application's interviewed stages by their own
@@ -1659,6 +1711,7 @@ module.exports = {
   isExcludedTitle,
   computeClient,
   turnaroundSamples,
+  turnaroundByStage,
   PERIODS,
   PERIOD_KEYS,
   DEFAULT_PERIOD,

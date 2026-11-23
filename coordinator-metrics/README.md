@@ -110,6 +110,14 @@ below 30 prior events**. The full window is labelled a baseline and
 carries no comparison: targets come from watching these, not from
 unexamined history. Deltas are never shown on a raw count.
 
+
+**Booking turnaround by stage.** Click the booking turnaround tile on a
+client tab to split it by interview stage: bookings and share, median,
+90th percentile, and what the overall median would be without that stage.
+Stages slower than the overall median are marked, and each stage's change
+since the previous period is shown beside its median. Stages with fewer
+than 5 bookings in the window are pooled into "Other stages".
+
 ## Roles
 
 **A role is one Ashby job record, keyed by job id — never by title.** The

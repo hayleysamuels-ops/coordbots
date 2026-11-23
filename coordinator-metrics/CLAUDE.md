@@ -609,6 +609,15 @@ is the short list of things that look wrong and are not.
   team against its own history — it is not a per-client figure and must
   not grow per-client turnaround lines (see Results, not comparable).
 
+- **The booking-turnaround tile drills down by interview stage, and the
+  key column is "overall median WITHOUT this stage".** That is the direct
+  answer to "is the onsite or work trial making us look slow?", which a
+  per-stage median alone leaves to mental arithmetic. Rows are ordered by
+  bookings, never by speed, and stages under 5 bookings are pooled into
+  "Other stages" so one slow booking can't headline a stage. It explains
+  one client's number against itself; don't add it to the Overview or
+  compare stages across clients (see Results, not comparable).
+
 ## Conventions
 
 - No build step and no frontend framework, matching the sibling dashboards.

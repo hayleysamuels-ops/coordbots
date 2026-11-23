@@ -1376,3 +1376,40 @@ details.data-quality .notice { margin-top: 12px; border-left-color: var(--border
 .alert-toggle:hover { border-color: var(--text-secondary); }
 .alert-toggle:focus-visible { outline: 2px solid var(--accent, var(--ember)); outline-offset: 2px; }
 .alert-list[hidden] { display: none; }
+
+/* --- Booking turnaround drill-down by stage --- */
+.stat-toggle { cursor: pointer; transition: border-color 0.15s ease; }
+.stat-toggle:hover { border-color: var(--border); }
+.stat-toggle:focus-visible { outline: 2px solid var(--accent, var(--ember)); outline-offset: 2px; }
+.stat-toggle.open { border-color: var(--accent, var(--ember)); }
+.stat-more {
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent, var(--ember));
+}
+.drill {
+  /* Never wider than its column: the table scrolls inside instead. */
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  padding: 16px 20px;
+  margin-top: 16px;
+}
+.drill-head h3 { margin: 0; font-size: 15px; }
+.drill-head .section-note { margin: 4px 0 0; }
+.drill-finding {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.drill .table-wrap { max-width: 100%; }
+.drill th:last-child { white-space: normal; }
+.drill-slow td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+.drill-was { font-size: 11px; color: var(--text-muted); }

@@ -23,6 +23,9 @@ const state = {
   // Which accordion section is open on a client tab. Persisted across
   // re-renders so changing period or scope does not snap the tab shut.
   openSection: "support",
+  // Whether the booking-turnaround tile's by-stage breakdown is open. Kept
+  // across re-renders so switching period or scope doesn't close it.
+  turnaroundOpen: false,
   payloads: new Map(),
 };
 
@@ -143,7 +146,7 @@ function weekDelta(current, previous) {
  * green/amber decision is made from `direction` rather than from the
  * sign of the change.
  */
-function resultTile(label, { value, unit = "", prior, direction = "lower", suppressed, note, sub, baseline, hero, count }) {
+function resultTile(label, { value, unit = "", prior, direction = "lower", suppressed, note, sub, baseline, hero, count, toggle }) {
   const shown = value == null ? "—" : `${num(value)}${unit}`;
 
   let delta = null;
@@ -161,7 +164,26 @@ function resultTile(label, { value, unit = "", prior, direction = "lower", suppr
     }
   }
 
-  return el("div", { class: `stat${hero ? " hero" : ""}` }, [
+  // A tile with a drill-down is a real button, so it is reachable by
+  // keyboard and announces whether its panel is open.
+  const attrs = toggle
+    ? {
+        class: `stat stat-toggle${hero ? " hero" : ""}${toggle.open ? " open" : ""}`,
+        role: "button",
+        tabindex: "0",
+        "aria-expanded": String(toggle.open),
+        "aria-controls": toggle.controls,
+        onclick: toggle.onToggle,
+        onkeydown: (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle.onToggle();
+          }
+        },
+      }
+    : { class: `stat${hero ? " hero" : ""}` };
+
+  return el("div", attrs, [
     el("div", { class: "stat-number" }, [
       shown,
       // The whole number beside the percentage, not buried in the grey
@@ -178,6 +200,78 @@ function resultTile(label, { value, unit = "", prior, direction = "lower", suppr
       ? el("div", { class: "stat-sub", text: "no comparison — too few interviews in the prior period" })
       : null,
     note ? el("div", { class: "stat-sub", style: "font-style:italic", text: note }) : null,
+    toggle ? el("div", { class: "stat-more", text: toggle.open ? "Hide by stage ▴" : toggle.label }) : null,
+  ]);
+}
+
+/**
+ * Booking turnaround split by interview stage: the drill-down under the
+ * Results tile. Answers "is one stage — an onsite, a work trial — pulling
+ * the whole number up?" directly, through the "median without this
+ * stage" column. Rows are ordered by bookings, never by speed: this
+ * explains one client's figure and is not a ranking of stages.
+ */
+function turnaroundStagePanel(current, prior, label) {
+  const rows = (current.byStage || []);
+  const overall = current.medianHours;
+  const priorByStage = new Map(((prior && prior.byStage) || []).map((r) => [r.stage, r]));
+
+  if (rows.length === 0) {
+    return el("div", { class: "drill", id: "turnaround-by-stage" }, [
+      el("p", { class: "section-note", text: `No bookings to split by stage over the ${label}.` }),
+    ]);
+  }
+
+  const bh = (v) => (v == null ? "—" : `${num(v)} bh`);
+  const body = rows.map((r) => {
+    const slower = !r.other && overall != null && r.medianHours != null && r.medianHours > overall;
+    const was = priorByStage.get(r.stage);
+    const delta = was && was.medianHours != null && r.medianHours != null ? Math.round((r.medianHours - was.medianHours) * 10) / 10 : null;
+    return el("tr", { class: slower ? "drill-slow" : null }, [
+      el("td", { class: r.other ? "muted" : "lead", text: r.stage }),
+      el("td", { class: "num", text: `${num(r.sample)} (${num(r.share)}%)` }),
+      el("td", { class: "num" }, [
+        bh(r.medianHours),
+        delta != null && Math.abs(delta) >= 0.1
+          ? el("span", { class: "drill-was", text: ` ${delta > 0 ? "▲" : "▼"}${num(Math.abs(delta))}` })
+          : null,
+      ]),
+      el("td", { class: "num", text: bh(r.p90Hours) }),
+      el("td", { class: "num", text: r.other ? "—" : bh(r.medianWithoutHours) }),
+    ]);
+  });
+
+  // The one-line answer, stated rather than left to be read off the table.
+  const named = rows.filter((r) => !r.other && r.medianWithoutHours != null && overall != null);
+  const biggest = named.reduce((best, r) => {
+    const pull = overall - r.medianWithoutHours;
+    return pull > 0 && (!best || pull > best.pull) ? { row: r, pull } : best;
+  }, null);
+  const finding = biggest && biggest.pull >= 0.5
+    ? `Without ${biggest.row.stage}, the median would be ${bh(biggest.row.medianWithoutHours)} instead of ${bh(overall)}. ` +
+      `It is ${num(biggest.row.share)}% of bookings, with a median of ${bh(biggest.row.medianHours)}.`
+    : `No single stage moves the overall median by more than half a business hour.`;
+
+  return el("div", { class: "drill", id: "turnaround-by-stage" }, [
+    el("div", { class: "drill-head" }, [
+      el("h3", { text: "Booking turnaround by interview stage" }),
+      el("p", { class: "section-note", text: `${label[0].toUpperCase()}${label.slice(1)}, this scope. Stages slower than the overall median of ${bh(overall)} are marked. ▲/▼ is the change in that stage's median since the previous period.` }),
+    ]),
+    el("p", { class: "drill-finding", text: finding }),
+    el("div", { class: "table-wrap" }, [
+      el("table", {}, [
+        el("thead", {}, [
+          el("tr", {}, [
+            el("th", { text: "Stage" }),
+            el("th", { class: "num", text: "Bookings" }),
+            el("th", { class: "num", text: "Median" }),
+            el("th", { class: "num", text: "90th pct" }),
+            el("th", { class: "num", text: "Overall median without it" }),
+          ]),
+        ]),
+        el("tbody", {}, body),
+      ]),
+    ]),
   ]);
 }
 
@@ -481,6 +575,7 @@ function resultsGroup(payload, label) {
   const suppressed = block.deltaSuppressed;
   const baseline = block.isBaseline;
   const d = (metric, field) => (p && p[metric] ? p[metric][field] : null);
+  const drillSlot = el("div", {}, state.turnaroundOpen ? [turnaroundStagePanel(c.bookingTurnaround, p && p.bookingTurnaround, label)] : []);
 
   return el("div", {}, [
     // No heading of its own: the accordion head above already names the
@@ -506,6 +601,21 @@ function resultsGroup(payload, label) {
     ]),
     el("div", { class: "stat-grid" }, [
       resultTile("Booking turnaround (median)", {
+        toggle: {
+          open: state.turnaroundOpen,
+          controls: "turnaround-by-stage",
+          label: "See by interview stage ▾",
+          // Toggled in place rather than re-rendering the page, so the
+          // view doesn't jump.
+          onToggle: () => {
+            state.turnaroundOpen = !state.turnaroundOpen;
+            const tile = drillSlot.parentNode.querySelector(".stat-toggle");
+            tile.classList.toggle("open", state.turnaroundOpen);
+            tile.setAttribute("aria-expanded", String(state.turnaroundOpen));
+            tile.querySelector(".stat-more").textContent = state.turnaroundOpen ? "Hide by stage ▴" : "See by interview stage ▾";
+            drillSlot.replaceChildren(...(state.turnaroundOpen ? [turnaroundStagePanel(c.bookingTurnaround, p && p.bookingTurnaround, label)] : []));
+          },
+        },
         // Emphasised: this and short notice are the two Results figures
         // the dashboard is meant to lead on.
         hero: true,
@@ -557,6 +667,7 @@ function resultsGroup(payload, label) {
         note: "context-dependent",
       }),
     ]),
+    drillSlot,
   ]);
 }
 
