@@ -280,49 +280,38 @@
     </div>
   </div>
 
-  <!-- Sourcing (Pace only, SOURCING_JOBS): two populations kept apart. The
-       first two sections are outbound (sequence enrollments) and follow
-       "Sent by"; Pipeline is applications on the same roles and doesn't.
-       All three follow the shared filter above the tabs. -->
+  <!-- Sourcing (Pace only, SOURCING_JOBS). Pipeline first: applications on
+       the tab's roles, however they arrived. Then Outbound: Ashby's all-roles
+       reply figure, "Sent by", and one collapsible section per role holding
+       that role's enrollments and their conversion to screen. "Sent by" sits
+       below Pipeline and above what it sets, so it can't read as applying to
+       Pipeline. Everything follows the shared filter above the tabs. -->
   <div id="tab-sourcing" class="tab-panel" hidden>
     <div class="page-with-margin">
     <main class="page-stack">
-      <div class="sender-bar" id="sender-bar" role="group" aria-label="Sent by">
-        <span class="filter-bar-label">Sent by</span>
-        <div class="sender-chips" id="sender-chips"></div>
-      </div>
+      <section id="sourcingPipeline" class="column wide-section" data-key="sourcingPipeline">
+        <h2>Pipeline</h2>
+        <span class="section-updated muted" id="updated-sourcingPipeline"></span>
+        <p class="column-sub">Everyone currently on these roles, however they arrived.</p>
+        <div id="cards-sourcingPipeline"></div>
+      </section>
 
       <section id="sourcingOutbound" class="column wide-section" data-key="sourcingOutbound">
         <h2>Outbound</h2>
         <span class="section-updated muted" id="updated-sourcingOutbound"></span>
-        <p class="column-sub" id="sourcingOutbound-sub">
-          Sourcing sequence enrollments, by role, sender and template.
-        </p>
-        <div id="cards-sourcingOutbound"></div>
+        <p class="column-sub" id="sourcingOutbound-sub">Sourcing sequence enrollments.</p>
         <!-- Ashby's own reply count for all roles (SOURCING_REPLY_REPORT_ID):
              one figure, never split by sender or role. -->
         <p class="sourcing-replies" id="sourcingOutbound-replies" hidden></p>
+        <div class="sender-bar" id="sender-bar" hidden>
+          <div class="sender-bar-row" role="group" aria-label="Sent by">
+            <span class="filter-bar-label">Sent by</span>
+            <div class="sender-chips" id="sender-chips"></div>
+          </div>
+          <p class="column-sub sender-bar-caption">Sets the role sections below and their headline numbers.</p>
+        </div>
+        <div id="cards-sourcingOutbound"></div>
         <p class="column-sub sourcing-footnote" id="sourcingOutbound-footnote"></p>
-      </section>
-
-      <section id="sourcingConversion" class="column wide-section" data-key="sourcingConversion">
-        <h2>Outbound to screen <span class="calc-tag">Calculated by us</span></h2>
-        <span class="section-updated muted" id="updated-sourcingConversion"></span>
-        <p class="column-sub" id="sourcingConversion-sub">
-          Of the people enrolled, how many went on to each interview stage.
-        </p>
-        <div id="cards-sourcingConversion"></div>
-        <p class="column-sub sourcing-footnote" id="sourcingConversion-footnote"></p>
-      </section>
-
-      <section id="sourcingPipeline" class="column wide-section" data-key="sourcingPipeline">
-        <h2>Pipeline</h2>
-        <span class="section-updated muted" id="updated-sourcingPipeline"></span>
-        <p class="column-sub">
-          Everyone currently on these roles, however they arrived. A different set of
-          people from the outbound numbers above, so "Sent by" doesn't apply here.
-        </p>
-        <div id="cards-sourcingPipeline"></div>
       </section>
     </main>
     </div>

@@ -23,7 +23,7 @@ A small dashboard for a recruiting coordinator: at a glance, which candidates
 | **Offers Not Yet Sent** | The offer has been created but never reached the candidate — usually still working through this org's internal approval chain, if it uses one. **No field on the Offer object marks a "sent" event** (checked the full `offer.info` schema: Offer, OfferVersion, `versions[]`, `formDefinition` — no `sentAt`/`extendedAt`/`deliveredAt` anywhere), so this is inferred entirely from `offerStatus`. Confirmed no other `offerStatus` value can leak in here: `WaitingOnCandidateResponse`/`CandidateAccepted`/`CandidateRejected` all mean the candidate has been sent something; `OfferCancelled` is ambiguous but isn't included in this bucket at all. Kept separate from Offers Awaiting Acceptance per product decision: an offer a candidate has never seen isn't something they could be "awaiting acceptance" on. | Ashby `offer.list` — `offerStatus` one of `WaitingOnApprovalStart`/`WaitingOnOfferApproval`/`WaitingOnApprovalDefinition`. |
 | **Offers Signed** | Offers the candidate has accepted (Ashby's `CandidateAccepted` — the closest real signal to "signed"; there's no separate e-signature timestamp exposed) within `OFFERS_SIGNED_LOOKBACK_DAYS` (default 7) of `decidedAt`. | Ashby `offer.list` — `offerStatus: "CandidateAccepted"` + `decidedAt`. |
 | **Feedback Leaderboard** (Feedback Leaderboard tab) | The ten interviewers with the highest share of their completed interviews in the last `FEEDBACK_LEADERBOARD_DAYS` (default 90) where their scorecard is in, among people with at least `FEEDBACK_LEADERBOARD_MIN_INTERVIEWS` (default 8) completed. Top ten only; see § Feedback leaderboard. | `interviewSchedule.list` (the existing every-schedule sync, now kept for the window) + `applicationFeedback.list` org-wide by date, then by sync token + `user.list` (who has left). |
-| **Outbound / Outbound to screen / Pipeline** (Sourcing tab; only where `SOURCING_JOBS` is set: Pace) | Sourcing sequence enrollments on the tab's roles by role, sender and template with Ashby's own status split; our enrollment → first interview stage → later stages conversion (labelled "Calculated by us"); and, as a separate population, the roles' Active and Lead applications by current stage with initial screens this week and last. See § Sourcing tab. | `sequence.list` + `sequenceTemplate.list` + `application.list` per job + `interviewStage.list` per plan (all at most every 30 minutes), `application.info` per enrolled application for stage history (cached), the existing schedule sync, `user.list`. |
+| **Pipeline / Outbound** (Sourcing tab; only where `SOURCING_JOBS` is set: Pace) | Pipeline first: the roles' Active and Lead applications by current stage, with initial screens this week and last. Then Outbound, a separate population: Ashby's all-roles reply figure, "Sent by", and one collapsible section per role with enrollments by sender and template (Ashby's status split) and our enrollment → first interview stage → later stages conversion (labelled "Calculated by us"). See § Sourcing tab. | `sequence.list` + `sequenceTemplate.list` + `application.list` per job + `interviewStage.list` per plan (all at most every 30 minutes), `application.info` per enrolled application for stage history (cached), the existing schedule sync, `user.list`. |
 
 Every candidate appears in **at most one** of Feedback Overdue, Needs
 Scheduling, Availability Submitted and Onsite Interviews Today — never
@@ -321,8 +321,8 @@ below) instead of each having their own section:
 | `offersAwaitingAcceptance` | Offers Awaiting Acceptance |
 | `offersSigned` | Offers Signed |
 | `feedbackLeaderboard` | Feedback Leaderboard (its own tab) |
-| `sourcingOutbound` | Outbound (Sourcing tab). The three Sourcing keys are off unless `SOURCING_JOBS` is set; with all three disabled nothing is read. |
-| `sourcingConversion` | Outbound to screen (Sourcing tab) |
+| `sourcingOutbound` | Outbound (Sourcing tab): reply line, Sent by, one section per role. The three Sourcing keys are off unless `SOURCING_JOBS` is set; with all three disabled nothing is read. |
+| `sourcingConversion` | The reached-screen figures inside Outbound (role headers and each role's To screen line). No section of its own; off removes them. |
 | `sourcingPipeline` | Pipeline (Sourcing tab) |
 
 `config.js`'s `SECTION_KEYS` array is the single source of truth for this
@@ -490,6 +490,16 @@ This is intentional. Don't "fix" it to match on the submitter.
 
 Pace only (`SOURCING_JOBS`), agreed 30 November 2026. Rules in
 `src/sourcing.js` (pure, tested in `test/sourcing.test.js`).
+
+**Layout** (rearranged 30 November 2026): Pipeline first, all roles. Then
+Outbound: Ashby's all-roles reply line, then "Sent by" with a caption saying
+it sets the role sections below, then one collapsible section per role. A
+closed role shows its headline numbers (enrolled from the selected senders,
+reached screen with %, "N from others: name"), so roles compare without
+opening any; open, it shows sender and template with status counts, the To
+screen line ("Calculated by us"), and who else sent outreach there. All
+closed by default; each browser remembers which are open and its Sent by
+selection. Sent by sits below Pipeline on purpose: it never applies there.
 
 - **Two populations, never one funnel.** Outbound is Ashby sourcing
   sequence enrollments (`sequence.list`): people reached out to, most of

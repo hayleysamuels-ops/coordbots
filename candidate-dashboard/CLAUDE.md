@@ -192,7 +192,10 @@ is normally still in Application Review and any status).
   come only from the saved Ashby report (`SOURCING_REPLY_REPORT_ID`), shown
   as Ashby's all-roles figure, never split or filtered. The shared
   filter shows on this tab and narrows inside the job list; "Sent by" is
-  tab-local and doesn't touch Pipeline. README § Sourcing tab.
+  tab-local and doesn't touch Pipeline, which sits above it. Outbound is one
+  collapsible section per role whose CLOSED header carries the headline
+  numbers; keep them there (comparing roles mustn't need opening them).
+  README § Sourcing tab.
 - `src/reminder-route.js`, `src/reminder-history.js` — the Remind button on
   Feedback Overdue rows, only where `REMINDER_BOT_URL` and `REMINDER_BOT_SECRET`
   are set (Pace). The dashboard never sends a Slack message itself: it asks the

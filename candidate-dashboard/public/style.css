@@ -1879,13 +1879,15 @@ button#refresh-btn.spinning {
    "Sent by" chips reuse .signal-chip (selected = ink fill). No hues: the
    page shows counts, not states, so everything stays neutral (DESIGN.md
    § Principles). */
-.sender-bar {
+.sender-bar { margin: 18px 0 8px; }
+.sender-bar[hidden] { display: none; }
+.sender-bar-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
 }
-.sender-bar[hidden] { display: none; }
+.sender-bar-caption { margin: 8px 0 0; }
 .sender-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1912,11 +1914,6 @@ button#refresh-btn.spinning {
 .sourcing-table .lb-count {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-.sourcing-table .sourcing-role { font-weight: 600; }
-.sourcing-table .sourcing-others td {
-  color: var(--text-muted);
-  font-size: 13px;
 }
 .sourcing-footnote { margin-top: 12px; }
 
@@ -1958,3 +1955,59 @@ button#refresh-btn.spinning {
 }
 .sourcing-replies[hidden] { display: none; }
 .sourcing-replies .calc-tag { margin: 0 6px 0 0; }
+
+/* One collapsible section per role in Outbound. Closed, the summary carries
+   the headline numbers so roles compare without opening any. */
+.sourcing-role-block {
+  border-top: 1px solid var(--border-default);
+}
+.sourcing-role-block:last-of-type {
+  border-bottom: 1px solid var(--border-default);
+}
+.sourcing-role-block > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 12px 0 12px 22px;
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+}
+.sourcing-role-block > summary::-webkit-details-marker { display: none; }
+.sourcing-role-block > summary::before {
+  content: "\25B8";
+  position: absolute;
+  left: 2px;
+  color: var(--text-secondary);
+}
+.sourcing-role-block[open] > summary::before { content: "\25BE"; }
+.sourcing-role-block > summary:hover .sourcing-role-name { text-decoration: underline; }
+.sourcing-role-block > summary:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+.sourcing-role-name {
+  font-weight: 600;
+  min-width: 240px;
+}
+.sourcing-role-headline {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.sourcing-role-body { padding: 0 0 16px 22px; }
+.sourcing-to-screen {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.sourcing-label { font-weight: 600; }
+.sourcing-to-screen .calc-tag { margin-left: 4px; }
+.sourcing-others-line { margin: 8px 0 0; color: var(--text-muted); }
+@media (max-width: 600px) {
+  .sourcing-role-name { min-width: 0; flex-basis: 100%; }
+  .sourcing-role-body { padding-left: 0; }
+}
