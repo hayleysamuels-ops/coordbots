@@ -141,6 +141,7 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
   const unlinked = new Map();
   const senders = new Map();
   let historyPending = 0;
+  let reachedScreen = 0;
   for (const l of linked) {
     const s = senders.get(l.sender.email) || { email: l.sender.email, name: l.sender.name, count: 0 };
     s.count += 1;
@@ -156,6 +157,8 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
     const role = roleByJob.get(l.app.job && l.app.job.id);
     const history = histories.get(l.app.id);
     if (!history) historyPending += 1;
+    const furthestOrder = history && role ? furthestOrderAfter(history, Date.parse(l.enrollment.createdAt), role) : null;
+    if (furthestOrder !== null && role.screen && furthestOrder >= role.screen.order) reachedScreen += 1;
     records.push({
       ...roleOf(l.app),
       senderEmail: l.sender.email,
@@ -164,7 +167,7 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
       startedAt: l.enrollment.createdAt,
       linkedBy: l.linkedBy,
       // null while this application's stage history hasn't been read yet.
-      furthestOrder: history && role ? furthestOrderAfter(history, Date.parse(l.enrollment.createdAt), role) : null,
+      furthestOrder,
     });
   }
 
@@ -231,6 +234,112 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
     // where no report is configured. Passed through untouched: it has no
     // sender or role, so nothing here can split it.
     replies,
+    // The health strip at the top of Outbound: every sequence, every sender,
+    // never filtered. See outboundHealth().
+    health: outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal: linked.length, reachedScreen, historyPending }),
+  };
+}
+
+// A sequence Ashby has closed. Pace (1 December 2026): 218 Completed, 33
+// Cancelled, nothing else, so the value Ashby gives a live sequence has
+// never been seen. "Running" is therefore anything with a status that is
+// NOT one of these, rather than a match on a guessed word: matching
+// "Running" and being wrong would say "Nothing in flight" while outreach
+// was going out.
+const CLOSED_STATUSES = new Set(["Completed", "Cancelled"]);
+
+// A week's replies "may still come in" until the week ended this long ago.
+// Ashby's report files a reply under the week the sequence was SENT, and
+// Pace's templates run up to four emails three weekdays apart (about nine
+// days), with replies after that.
+const SETTLING_DAYS = 14;
+
+// The health strip, agreed 1 December 2026. Always every sequence in Ashby
+// and every sender: the reply figure can't be filtered, and a strip where
+// some numbers follow the filter and others don't gets misread. The detail
+// below it follows the filters.
+// - In flight: how many sequences are running, and when the newest one
+//   started. Ashby records no send time per email (a step has only
+//   id/type/from/sendAfter), so the date is the last START, never "last
+//   email sent". No staleness threshold: the date carries it.
+// - Sent: sequences started in the last 7 days against the 7 before
+//   (rolling, so Monday morning isn't always near zero).
+// - Reached a screen: ours, over every enrollment in the window. Replies
+//   can't be joined to people (the report is counts by week), so this is
+//   per enrollment, never "replies that reached a screen".
+// - Weeks: sequences started per week (DISPLAY_TIMEZONE, Monday first),
+//   from the first week with a send in the window up to this week, empty
+//   weeks included: a run of zeros at the end is the point. Replies come
+//   from Ashby's report, matched to our weeks by its week label.
+function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal, reachedScreen, historyPending }) {
+  let running = 0, lastStarted = -Infinity, sent7 = 0, sentPrior7 = 0;
+  const since = now - days * DAY;
+  const sentByWeek = new Map();
+  for (const e of enrollments) {
+    const status = String(e.status || "").trim();
+    if (status && !CLOSED_STATUSES.has(status)) running += 1;
+    const started = Date.parse(e.createdAt);
+    if (!Number.isFinite(started)) continue;
+    if (started > lastStarted) lastStarted = started;
+    if (started > now - 7 * DAY && started <= now) sent7 += 1;
+    else if (started > now - 14 * DAY && started <= now - 7 * DAY) sentPrior7 += 1;
+    if (started >= since && started <= now) {
+      const wk = weekKey(started);
+      sentByWeek.set(wk, (sentByWeek.get(wk) || 0) + 1);
+    }
+  }
+
+  // Ashby's week labels, onto our Monday weeks. A label that isn't an ISO
+  // date is counted (unplacedReplyWeeks), never guessed. Read 36 hours into the
+  // labelled day so a bare date (parsed as UTC midnight) lands on that day
+  // in the display timezone, and a Sunday-start week lands on the Monday
+  // after it, the week holding six of its seven days.
+  const ashbyByWeek = new Map();
+  let unplacedReplyWeeks = 0;
+  for (const w of (replies && !replies.error && replies.weeks) || []) {
+    // ISO dates only (Pace's report: "2026-11-02"). Date.parse alone is too
+    // lenient: it reads "Week 45" as the year 45.
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(w.week).trim());
+    const ms = m ? Date.parse(m[1]) : NaN;
+    if (!Number.isFinite(ms)) { unplacedReplyWeeks += 1; continue; }
+    const wk = weekKey(ms + 36 * 60 * 60 * 1000);
+    const a = ashbyByWeek.get(wk) || { replied: 0, total: 0 };
+    a.replied += w.replied;
+    a.total += w.total;
+    ashbyByWeek.set(wk, a);
+  }
+
+  const weeks = [];
+  const thisWeek = weekKey(now);
+  const first = [...sentByWeek.keys(), ...ashbyByWeek.keys()].filter((k) => k <= thisWeek).sort()[0];
+  if (first) {
+    for (let wk = first, guard = 0; wk <= thisWeek && guard < 60; guard += 1) {
+      const a = ashbyByWeek.get(wk) || null;
+      const weekEnd = Date.parse(wk) + 7 * DAY;
+      weeks.push({
+        week: wk,
+        sent: sentByWeek.get(wk) || 0,
+        // null where the report has no row for this week (or no report).
+        replied: a ? a.replied : null,
+        ashbyTotal: a ? a.total : null,
+        settling: now - weekEnd < SETTLING_DAYS * DAY,
+      });
+      wk = weekKey(Date.parse(wk) + 7 * DAY + 36 * 60 * 60 * 1000);
+    }
+  }
+
+  return {
+    running,
+    total: enrollments.length,
+    lastStartedAt: Number.isFinite(lastStarted) ? new Date(lastStarted).toISOString() : null,
+    sent7,
+    sentPrior7,
+    windowTotal,
+    reachedScreen,
+    historyPending,
+    weeks,
+    unplacedReplyWeeks,
+    settlingDays: SETTLING_DAYS,
   };
 }
 
@@ -276,4 +385,4 @@ function summarizeReplyReport(reportData) {
   };
 }
 
-module.exports = { buildSourcing, linkEnrollments, describeRoles, furthestOrderAfter, senderOf, summarizeReplyReport };
+module.exports = { buildSourcing, outboundHealth, linkEnrollments, describeRoles, furthestOrderAfter, senderOf, summarizeReplyReport };

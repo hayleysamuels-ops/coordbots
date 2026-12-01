@@ -1586,7 +1586,7 @@
         .join("");
     }
 
-    renderSourcingReplies(sourcing.replies);
+    renderOutboundHealth(sourcing.health, sourcing.replies);
 
     const known = (x) => x.furthestOrder !== null;
     const reached = (items, order) => items.filter((x) => known(x) && x.furthestOrder >= order).length;
@@ -1691,23 +1691,123 @@
     }
   }
 
-  // Ashby's own reply figure, from the saved report. It has no sender or
-  // role, so it is one all-roles line at the top of Outbound, above "Sent
-  // by", and says it ignores it. A report Ashby wouldn't return shows
-  // Ashby's reason, never 0.
-  function renderSourcingReplies(replies) {
-    const el = document.getElementById("sourcingOutbound-replies");
+  // The health strip at the top of Outbound (src/sourcing.js
+  // outboundHealth). Every sequence and every sender, never filtered: the
+  // reply figure can't be, and a strip where some numbers follow the filter
+  // and others don't gets misread. Greys only (stage shades), no targets:
+  // trend and counts, no judgement.
+  function pct1(n, d) {
+    return d ? `${((n / d) * 100).toFixed(1)}%` : "—";
+  }
+
+  function dayKeyIn(ms) {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: displayTimeZone }).format(ms);
+  }
+
+  function shortDate(ms) {
+    return new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: displayTimeZone });
+  }
+
+  // "today", "yesterday", "11 days ago": calendar days in DISPLAY_TIMEZONE.
+  function daysAgoText(ms) {
+    const n = Math.round((Date.parse(dayKeyIn(Date.now())) - Date.parse(dayKeyIn(ms))) / (24 * 60 * 60 * 1000));
+    return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+  }
+
+  function renderOutboundHealth(health, replies) {
+    const el = document.getElementById("sourcingOutbound-health");
     if (!el) return;
-    el.hidden = !replies;
-    if (!replies) return;
-    if (replies.error) {
-      el.innerHTML = `<span class="calc-tag">Ashby's figure</span> Replies: Ashby's reply report couldn't be read (${escapeHtml(replies.error)}).`;
-      return;
+    el.hidden = !health;
+    if (!health) return;
+
+    // In flight. Ashby records no send time per email, so the date is when
+    // the newest sequence STARTED. No staleness rule: the date carries it.
+    let status;
+    if (!health.lastStartedAt) {
+      status = `<strong>No sequences</strong> in Ashby in this window`;
+    } else {
+      const ms = Date.parse(health.lastStartedAt);
+      const ago = daysAgoText(ms);
+      const when = ago === "today" || ago === "yesterday" ? ago : `${shortDate(ms)}, ${ago}`;
+      status = health.running > 0
+        ? `<strong>${health.running} running</strong> · last started ${when}`
+        : `<strong>Nothing in flight</strong> · last sequence started ${when}`;
     }
-    const weeks = (replies.weeks || []).map((w) => `${escapeHtml(w.week)}: ${w.replied} of ${w.total}`).join(" · ");
-    el.innerHTML =
-      `<span class="calc-tag">Ashby's figure</span> <strong>Replies: ${replies.replied} of ${replies.total}</strong> sequences sent (${pct(replies.replied, replies.total)}), all roles.` +
-      `<br><span class="muted">Not split by role or sender, so it ignores "Sent by". Ashby's own count, from its report "${escapeHtml(replies.title)}".${weeks ? ` By week: ${weeks}.` : ""}</span>`;
+
+    const stat = (label, tag, value, meta) => `
+      <div class="oh-stat">
+        <span class="oh-stat-label">${label}${tag ? ` <span class="calc-tag">${tag}</span>` : ""}</span>
+        <span class="oh-stat-value">${value}</span>
+        ${meta ? `<span class="oh-stat-meta">${meta}</span>` : ""}
+      </div>`;
+    const stats = [stat("Sent, last 7 days", "", `${health.sent7}`, `previous 7 days: ${health.sentPrior7}`)];
+    if (replies && replies.error) {
+      stats.push(stat("Replied", "Ashby's figure", "—", `Ashby's reply report couldn't be read (${escapeHtml(replies.error)}).`));
+    } else if (replies) {
+      stats.push(stat("Replied", "Ashby's figure", `${replies.replied} of ${replies.total}`, pct1(replies.replied, replies.total)));
+    }
+    stats.push(stat(
+      "Reached a screen", "Calculated by us",
+      `${health.reachedScreen} of ${health.windowTotal}`,
+      pct1(health.reachedScreen, health.windowTotal) + (health.historyPending ? ` · may rise, history still being read for ${health.historyPending}` : "")
+    ));
+
+    el.innerHTML = `
+      <div class="oh-head">
+        <span class="oh-eyebrow">Outbound health</span>
+        <span class="oh-scope">All sequences · all senders · ignores the filters</span>
+      </div>
+      <p class="oh-status">${status}</p>
+      <div class="oh-stats">${stats.join("")}</div>
+      ${outboundWeeksHtml(health, replies)}`;
+  }
+
+  // Sequences started per week (ours), with Ashby's replies shaded at the
+  // base of each bar: one axis, replies are a subset of sent. Empty weeks
+  // after the last send stay on the chart; they're the point.
+  function outboundWeeksHtml(health, replies) {
+    const weeks = health.weeks || [];
+    if (!weeks.length) return "";
+    const withReplies = !!(replies && !replies.error && weeks.some((w) => w.replied !== null));
+    const max = Math.max(1, ...weeks.map((w) => Math.max(w.sent, w.ashbyTotal || 0)));
+    const anySettling = withReplies && weeks.some((w) => w.settling && w.sent > 0);
+    const cols = weeks.map((w) => {
+      const label = shortDate(Date.parse(w.week) + 12 * 60 * 60 * 1000);
+      const sentH = (w.sent / max) * 100;
+      const repliedH = w.replied ? (w.replied / max) * 100 : 0;
+      const settling = w.settling && w.sent > 0 && withReplies;
+      const parts = [`Week of ${label}: ${w.sent} sent`];
+      if (w.replied !== null) {
+        parts.push(`${w.replied} replied (Ashby)`);
+        if (w.ashbyTotal !== w.sent) parts.push(`Ashby counted ${w.ashbyTotal} sent`);
+      }
+      if (settling) parts.push("replies may still come in");
+      const tip = parts.join(" · ");
+      const count = w.replied !== null ? `${w.replied}/${w.ashbyTotal}` : `${w.sent}`;
+      return `
+        <div class="oh-week${settling ? " is-settling" : ""}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" role="img">
+          <div class="oh-bar-track">
+            ${w.sent > 0
+              ? `<div class="oh-bar" style="height:${sentH}%">${repliedH ? `<div class="oh-bar-replied" style="height:${(repliedH / sentH) * 100}%"></div>` : ""}</div>`
+              : `<div class="oh-bar-zero"></div>`}
+          </div>
+          <span class="oh-week-label">${escapeHtml(label)}</span>
+          <span class="oh-week-count">${count}${settling ? "*" : ""}</span>
+        </div>`;
+    });
+    const legend = withReplies
+      ? `<span class="oh-legend"><span class="oh-key"><span class="oh-swatch oh-swatch-sent"></span>Sent</span><span class="oh-key"><span class="oh-swatch oh-swatch-replied"></span>Replied (Ashby)</span></span>`
+      : "";
+    const notes = [];
+    notes.push(withReplies ? "Under each week: replied / sent, Ashby's figures." : "Under each week: sequences started.");
+    if (anySettling) notes.push(`* Replies may still come in: Ashby files a reply under the week the sequence was sent, and a week is counted as settled ${health.settlingDays} days after it ends.`);
+    if (health.unplacedReplyWeeks) notes.push(`${health.unplacedReplyWeeks} of Ashby's report weeks had a label we couldn't read as a date, so they're in the total but not on the chart.`);
+    return `
+      <div class="oh-chart">
+        <div class="oh-chart-head"><span class="oh-chart-title">Sequences started per week</span>${legend}</div>
+        <div class="oh-weeks">${cols.join("")}</div>
+        <p class="column-sub oh-note">${notes.join(" ")}</p>
+      </div>`;
   }
 
   function renderSourcingPipeline(sourcing, hasError) {

@@ -23,7 +23,7 @@ A small dashboard for a recruiting coordinator: at a glance, which candidates
 | **Offers Not Yet Sent** | The offer has been created but never reached the candidate — usually still working through this org's internal approval chain, if it uses one. **No field on the Offer object marks a "sent" event** (checked the full `offer.info` schema: Offer, OfferVersion, `versions[]`, `formDefinition` — no `sentAt`/`extendedAt`/`deliveredAt` anywhere), so this is inferred entirely from `offerStatus`. Confirmed no other `offerStatus` value can leak in here: `WaitingOnCandidateResponse`/`CandidateAccepted`/`CandidateRejected` all mean the candidate has been sent something; `OfferCancelled` is ambiguous but isn't included in this bucket at all. Kept separate from Offers Awaiting Acceptance per product decision: an offer a candidate has never seen isn't something they could be "awaiting acceptance" on. | Ashby `offer.list` — `offerStatus` one of `WaitingOnApprovalStart`/`WaitingOnOfferApproval`/`WaitingOnApprovalDefinition`. |
 | **Offers Signed** | Offers the candidate has accepted (Ashby's `CandidateAccepted` — the closest real signal to "signed"; there's no separate e-signature timestamp exposed) within `OFFERS_SIGNED_LOOKBACK_DAYS` (default 7) of `decidedAt`. | Ashby `offer.list` — `offerStatus: "CandidateAccepted"` + `decidedAt`. |
 | **Feedback Leaderboard** (Feedback Leaderboard tab) | The ten interviewers with the highest share of their completed interviews in the last `FEEDBACK_LEADERBOARD_DAYS` (default 90) where their scorecard is in, among people with at least `FEEDBACK_LEADERBOARD_MIN_INTERVIEWS` (default 8) completed. Top ten only; see § Feedback leaderboard. | `interviewSchedule.list` (the existing every-schedule sync, now kept for the window) + `applicationFeedback.list` org-wide by date, then by sync token + `user.list` (who has left). |
-| **Pipeline / Outbound** (Sourcing tab; only where `SOURCING_JOBS` is set: Pace) | Pipeline first: the roles' Active and Lead applications by current stage, with initial screens this week and last. Then Outbound, a separate population: Ashby's all-roles reply figure, "Sent by", and one collapsible section per role with enrollments by sender and template (Ashby's status split) and our enrollment → first interview stage → later stages conversion (labelled "Calculated by us"). See § Sourcing tab. | `sequence.list` + `sequenceTemplate.list` + `application.list` per job + `interviewStage.list` per plan (all at most every 30 minutes), `application.info` per enrolled application for stage history (cached), the existing schedule sync, `user.list`. |
+| **Pipeline / Outbound** (Sourcing tab; only where `SOURCING_JOBS` is set: Pace) | Pipeline first: the roles' Active and Lead applications by current stage, with initial screens this week and last. Then Outbound, a separate population: a health strip (in flight, sent in the last 7 days, Ashby's reply figure, reached a screen, sequences per week; every sequence and sender, ignores the filters), "Sent by", and one collapsible section per role with enrollments by sender and template (Ashby's status split) and our enrollment → first interview stage → later stages conversion (labelled "Calculated by us"). See § Sourcing tab. | `sequence.list` + `sequenceTemplate.list` + `application.list` per job + `interviewStage.list` per plan (all at most every 30 minutes), `application.info` per enrolled application for stage history (cached), the existing schedule sync, `user.list`. |
 
 Every candidate appears in **at most one** of Feedback Overdue, Needs
 Scheduling, Availability Submitted and Onsite Interviews Today — never
@@ -337,7 +337,7 @@ below) instead of each having their own section:
 | `offersAwaitingAcceptance` | Offers Awaiting Acceptance |
 | `offersSigned` | Offers Signed |
 | `feedbackLeaderboard` | Feedback Leaderboard (its own tab) |
-| `sourcingOutbound` | Outbound (Sourcing tab): reply line, Sent by, one section per role. The three Sourcing keys are off unless `SOURCING_JOBS` is set; with all three disabled nothing is read. |
+| `sourcingOutbound` | Outbound (Sourcing tab): health strip, Sent by, one section per role. The three Sourcing keys are off unless `SOURCING_JOBS` is set; with all three disabled nothing is read. |
 | `sourcingConversion` | The reached-screen figures inside Outbound (role headers and each role's To screen line). No section of its own; off removes them. |
 | `sourcingPipeline` | Pipeline (Sourcing tab) |
 
@@ -508,8 +508,8 @@ Pace only (`SOURCING_JOBS`), agreed 30 November 2026. Rules in
 `src/sourcing.js` (pure, tested in `test/sourcing.test.js`).
 
 **Layout** (rearranged 30 November 2026): Pipeline first, all roles. Then
-Outbound: Ashby's all-roles reply line, then "Sent by" with a caption saying
-it sets the role sections below, then one collapsible section per role. A
+Outbound: the health strip (§ Outbound health strip below), then "Sent by"
+with a caption saying it sets the role sections below, then one collapsible section per role. A
 closed role shows its headline numbers (enrolled from the selected senders,
 reached screen with %, "N from others: name"), so roles compare without
 opening any; open, it shows sender and template with status counts, the To
@@ -550,8 +550,8 @@ selection. Sent by sits below Pipeline on purpose: it never applies there.
   has no reply field on a sequence; a saved Ashby report does
   (`SOURCING_REPLY_REPORT_ID`, read with `report.synchronous`). Pace's has
   Week as its only dimension (no sequence, template, sender or role), so
-  the Outbound block shows it as one line, labelled "Ashby's figure", that
-  ignores "Sent by" and the filter, with the weekly split. On 30 November
+  the health strip shows it as one figure, labelled "Ashby's figure", that
+  ignores "Sent by" and the filter, with the weekly split on its chart. On 30 November
   2026 it read 14 replies of 251 sequences sent; its 251 matched
   `sequence.list` exactly, and its 14 against the 3 people ever moved to
   Replied is why that stage isn't used. A report Ashby won't return shows
@@ -569,6 +569,48 @@ selection. Sent by sits below Pipeline on purpose: it never applies there.
   November 2026. Checked against Ashby's own sequence view: this month's
   outreach there matches, so the API isn't showing a partial picture, and
   a default sender's zero is real for this window.
+
+### Outbound health strip
+
+Agreed 1 December 2026 (`outboundHealth()` in `src/sourcing.js`). The
+top of Outbound, so the state of outreach reads without opening any role.
+
+- **Always every sequence and every sender, never filtered.** The reply
+  figure can't be filtered, and a strip where some numbers follow the
+  filter and others don't gets misread. Everything below it follows the
+  filters. The strip says so.
+- **First line: what's in flight.** "N running · last started X", or
+  "Nothing in flight · last sequence started 20 Nov, 11 days ago". No
+  staleness threshold: the date carries it.
+  - *Running* is any status that isn't Completed or Cancelled. At Pace
+    (1 December 2026) every one of 251 was Completed (218) or Cancelled
+    (33), so the value Ashby gives a live sequence has never been seen.
+    Matching a guessed word like "Running" would say "Nothing in flight"
+    while outreach was going out.
+  - *The date is the last START, never "last email sent".* A sequence's
+    steps carry only `id`, `type`, `from` and `sendAfter`: Ashby records
+    no send time and no cancellation reason. Pace's templates send 1 to 4
+    emails, the first at once and each later one 3 days after the last,
+    weekdays only, so a sequence runs about nine days at most.
+- **Sent, last 7 days**, against the 7 before: rolling, not calendar
+  weeks, so Monday morning isn't always near zero.
+- **Replied**: Ashby's figure (above), count beside the percentage.
+- **Reached a screen**: ours, over every enrollment in the window,
+  linked or not. Never "replies that reached a screen": the reply report
+  is counts by week, so replies can't be joined to people.
+- **Sequences started per week**, our count by start date
+  (`DISPLAY_TIMEZONE`, Monday first), from the first week with a send in
+  the window up to this week, empty weeks kept: a run of zeros at the end
+  is the point. Ashby's replies are shaded at the base of each bar (one
+  axis: replies are a subset of sent) and written under it as replied /
+  sent. Ashby files a reply under the week the sequence was sent, so a
+  week counts as settled 14 days after it ends; until then it's marked
+  "replies may still come in". Report weeks are placed by their ISO date
+  label; a label that isn't one is counted on the page, never guessed.
+- **No targets.** No benchmark exists for Pace, published reply rates
+  count different things, and at these volumes a colour would mostly
+  react to noise. Trend and counts only, in the stage greys.
+- **No extra Ashby calls**: everything comes from the sourcing reads above.
 
 ## Feedback leaderboard
 

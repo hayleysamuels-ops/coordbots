@@ -1948,13 +1948,136 @@ button#refresh-btn.spinning {
   color: var(--text-secondary);
 }
 .pipeline-role .column-sub { margin-top: 10px; }
-.sourcing-replies {
-  margin: 14px 0 0;
-  font-size: 14px;
-  line-height: 1.5;
+/* Outbound health strip: every sequence, every sender, never filtered.
+   Greys from the stage shades (data, not state); no state colour anywhere,
+   since there are no targets to be above or below. */
+.outbound-health {
+  margin: 14px 0 18px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-default);
 }
-.sourcing-replies[hidden] { display: none; }
-.sourcing-replies .calc-tag { margin: 0 6px 0 0; }
+.outbound-health[hidden] { display: none; }
+.oh-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.oh-eyebrow,
+.oh-scope {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.oh-scope { letter-spacing: 0.08em; color: var(--text-muted); }
+.oh-status {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.oh-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 40px;
+  margin-top: 14px;
+}
+.oh-stat { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.oh-stat-label { font-size: 12px; color: var(--text-secondary); }
+.oh-stat-label .calc-tag { margin-left: 4px; padding: 0 6px; font-size: 10px; }
+.oh-stat-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  color: var(--text-primary);
+}
+.oh-stat-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.oh-chart { margin-top: 18px; }
+.oh-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-bottom: 8px;
+}
+.oh-chart-title { font-size: 12px; color: var(--text-secondary); margin-right: auto; }
+.oh-legend { display: inline-flex; gap: 14px; }
+.oh-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.oh-swatch { width: 10px; height: 10px; border-radius: 2px; }
+.oh-swatch-sent { background: var(--stage-1); }
+.oh-swatch-replied { background: var(--stage-4); }
+/* Contained scroll only if a full window of weeks can't fit a phone. */
+.oh-weeks {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  max-width: 560px;
+}
+.oh-week {
+  flex: 1 1 0;
+  min-width: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.oh-bar-track {
+  position: relative;
+  width: 100%;
+  height: 72px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1px solid var(--border-default);
+}
+.oh-bar {
+  position: relative;
+  width: 60%;
+  max-width: 28px;
+  min-height: 2px;
+  background: var(--stage-1);
+  border-radius: 4px 4px 0 0;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.oh-bar-replied {
+  width: 100%;
+  min-height: 2px;
+  background: var(--stage-4);
+  border-top: 2px solid var(--surface);
+}
+.oh-bar-zero {
+  width: 60%;
+  max-width: 28px;
+  height: 0;
+}
+.oh-week.is-settling .oh-bar-replied {
+  background: repeating-linear-gradient(45deg, var(--stage-4) 0 3px, var(--stage-2) 3px 6px);
+}
+.oh-week-label,
+.oh-week-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.oh-week-label { margin-top: 4px; color: var(--text-muted); }
+.oh-week-count { color: var(--text-primary); }
+.oh-note { margin: 8px 0 0; }
 
 /* One collapsible section per role in Outbound. Closed, the summary carries
    the headline numbers so roles compare without opening any. */

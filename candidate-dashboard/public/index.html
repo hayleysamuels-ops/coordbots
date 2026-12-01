@@ -281,11 +281,12 @@
   </div>
 
   <!-- Sourcing (Pace only, SOURCING_JOBS). Pipeline first: applications on
-       the tab's roles, however they arrived. Then Outbound: Ashby's all-roles
-       reply figure, "Sent by", and one collapsible section per role holding
-       that role's enrollments and their conversion to screen. "Sent by" sits
-       below Pipeline and above what it sets, so it can't read as applying to
-       Pipeline. Everything follows the shared filter above the tabs. -->
+       the tab's roles, however they arrived. Then Outbound: the health strip
+       (every sequence and sender, ignores the filters), "Sent by", and one
+       collapsible section per role holding that role's enrollments and their
+       conversion to screen. "Sent by" sits below Pipeline and above what it
+       sets, so it can't read as applying to Pipeline. Everything below the
+       strip follows the shared filter above the tabs. -->
   <div id="tab-sourcing" class="tab-panel" hidden>
     <div class="page-with-margin">
     <main class="page-stack">
@@ -300,9 +301,11 @@
         <h2>Outbound</h2>
         <span class="section-updated muted" id="updated-sourcingOutbound"></span>
         <p class="column-sub" id="sourcingOutbound-sub">Sourcing sequence enrollments.</p>
-        <!-- Ashby's own reply count for all roles (SOURCING_REPLY_REPORT_ID):
-             one figure, never split by sender or role. -->
-        <p class="sourcing-replies" id="sourcingOutbound-replies" hidden></p>
+        <!-- Health strip (src/sourcing.js outboundHealth): every sequence and
+             every sender, never filtered. In flight, sent in the last 7 days,
+             Ashby's reply figure (SOURCING_REPLY_REPORT_ID, never split),
+             reached a screen (ours), and sequences per week with replies. -->
+        <div class="outbound-health" id="sourcingOutbound-health" hidden></div>
         <div class="sender-bar" id="sender-bar" hidden>
           <div class="sender-bar-row" role="group" aria-label="Sent by">
             <span class="filter-bar-label">Sent by</span>

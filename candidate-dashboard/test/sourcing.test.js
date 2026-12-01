@@ -7,7 +7,7 @@
 // history, never current status.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { buildSourcing, linkEnrollments, describeRoles, senderOf } = require('../src/sourcing');
+const { buildSourcing, outboundHealth, linkEnrollments, describeRoles, senderOf } = require('../src/sourcing');
 const { weekKey } = require('../src/interviewer-load');
 
 const NOW = Date.parse('2026-11-30T15:00:00Z'); // a Monday
@@ -218,4 +218,83 @@ test('reply figure passes through buildSourcing untouched', () => {
     jobIds: [], enrollments: [], apps: [], histories: new Map(), schedules: [], roleOf, defaultSenders: [],
     templates: new Map(), stagesByPlan: new Map(), now: NOW, days: 90, weekKey: (ms) => weekKey(ms, 'UTC'), replies,
   }).replies, replies);
+});
+
+// ---- Outbound health strip (agreed 1 December 2026) ----
+
+const NY = (ms) => weekKey(ms, 'America/New_York');
+const at = (isoString, status = 'Completed') => ({ id: isoString, status, createdAt: isoString, stages: [] });
+function health({ enrollments = [], replies = null, now = NOW, days = 90, windowTotal = enrollments.length, reachedScreen = 0, historyPending = 0 } = {}) {
+  return outboundHealth({ enrollments, replies, now, days, weekKey: NY, windowTotal, reachedScreen, historyPending });
+}
+
+test('health: running is any status that is not Completed or Cancelled, never a guessed word', () => {
+  const h = health({ enrollments: [at('2026-11-20T16:33:58Z'), at('2026-11-19T10:00:00Z', 'Cancelled'), at('2026-11-18T10:00:00Z', 'Active'), at('2026-11-18T11:00:00Z', 'Paused'), at('2026-11-18T12:00:00Z', '')] });
+  assert.equal(h.running, 2);
+  assert.equal(h.total, 5);
+});
+
+test('health: nothing in flight still dates the newest START', () => {
+  const h = health({ enrollments: [at('2026-11-04T21:20:08Z'), at('2026-11-20T16:33:58Z'), at('2026-11-10T09:00:00Z', 'Cancelled')] });
+  assert.equal(h.running, 0);
+  assert.equal(h.lastStartedAt, '2026-11-20T16:33:58.000Z');
+  assert.equal(health().lastStartedAt, null);
+});
+
+test('health: sent is rolling 7 days against the 7 before, not calendar weeks', () => {
+  const h = health({ enrollments: [at(iso(NOW - 1 * D)), at(iso(NOW - 6.9 * D)), at(iso(NOW - 7.1 * D)), at(iso(NOW - 13 * D)), at(iso(NOW - 15 * D))] });
+  assert.equal(h.sent7, 2);
+  assert.equal(h.sentPrior7, 2);
+});
+
+test('health: weeks run from the first send to this week, empty weeks kept, replies matched by Ashby week', () => {
+  const enrollments = [
+    ...Array.from({ length: 47 }, () => at('2026-11-04T21:20:08Z')),
+    ...Array.from({ length: 78 }, () => at('2026-11-10T15:00:00Z')),
+    ...Array.from({ length: 126 }, () => at('2026-11-19T15:00:00Z')),
+  ];
+  const replies = { replied: 14, total: 251, title: 't', weeks: [{ week: '2026-11-02', replied: 2, total: 47 }, { week: '2026-11-09', replied: 7, total: 78 }, { week: '2026-11-16', replied: 5, total: 126 }] };
+  const h = health({ enrollments, replies, now: Date.parse('2026-12-01T15:00:00Z') });
+  assert.deepEqual(h.weeks.map((w) => [w.week, w.sent, w.replied, w.ashbyTotal]), [
+    ['2026-11-02', 47, 2, 47], ['2026-11-09', 78, 7, 78], ['2026-11-16', 126, 5, 126], ['2026-11-23', 0, null, null], ['2026-11-30', 0, null, null],
+  ]);
+  // A week settles 14 days after it ends: 9 Nov ended 16 Nov, 15 days ago.
+  assert.deepEqual(h.weeks.map((w) => w.settling), [false, false, true, true, true]);
+  assert.equal(h.unplacedReplyWeeks, 0);
+});
+
+test('health: a Sunday-start Ashby week lands on the Monday week holding six of its days', () => {
+  const replies = { replied: 2, total: 3, title: 't', weeks: [{ week: '2026-11-01', replied: 2, total: 3 }] };
+  const h = health({ enrollments: [at('2026-11-03T15:00:00Z')], replies });
+  assert.equal(h.weeks[0].week, '2026-11-02');
+  assert.equal(h.weeks[0].replied, 2);
+});
+
+test('health: an unreadable Ashby week label is counted, not guessed onto a week', () => {
+  const replies = { replied: 1, total: 1, title: 't', weeks: [{ week: 'Week 45', replied: 1, total: 1 }] };
+  const h = health({ enrollments: [at('2026-11-03T15:00:00Z')], replies });
+  assert.equal(h.unplacedReplyWeeks, 1);
+  assert.equal(h.weeks[0].replied, null);
+  // A report Ashby wouldn't return contributes no weeks.
+  assert.equal(health({ enrollments: [at('2026-11-03T15:00:00Z')], replies: { error: 'nope' } }).weeks[0].replied, null);
+});
+
+test('health: weeks only cover the window', () => {
+  const h = health({ enrollments: [at(iso(NOW - 200 * D)), at(iso(NOW - 3 * D))] });
+  // 27 Nov's week and this one; nothing from 200 days ago.
+  assert.deepEqual(h.weeks.map((w) => [w.week, w.sent]), [['2026-11-23', 1], ['2026-11-30', 0]]);
+  assert.equal(h.lastStartedAt, iso(NOW - 3 * D));
+});
+
+test('health in buildSourcing: every enrollment in the window, screens from history, filter-free', () => {
+  const apps = [app('a1', { status: 'Active', at: 's-mid' }), app('a2')];
+  const out = build({
+    enrollments: [enrollment('e1', { applicationId: 'a1', daysAgo: 20 }), enrollment('e2', { applicationId: 'a2', daysAgo: 20 }), enrollment('e3', { daysAgo: 5, status: 'Active' })],
+    apps,
+    histories: new Map([['a1', [entered('s-scr', 10)]], ['a2', [entered('s-out', 19)]]]),
+  });
+  assert.equal(out.health.windowTotal, 3);
+  assert.equal(out.health.reachedScreen, 1);
+  assert.equal(out.health.running, 1);
+  assert.equal(out.health.sent7, 1);
 });
