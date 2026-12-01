@@ -24,6 +24,14 @@ const { createFeedbackSync } = require("./feedback-sync");
 const { createSyncStateFile } = require("./syncStateFile");
 const { buildLeaderboard } = require("./feedback-leaderboard");
 const { buildSourcing, linkEnrollments, summarizeReplyReport } = require("./sourcing");
+const { createStatusRecheck, keepActive } = require("./statusRecheck");
+// Current status of every row about to be shown as something to chase, at
+// most every 15 minutes each (statusRecheck.js), so archived candidates
+// leave the Action queue instead of lingering on the 24h cache.
+const statusRecheck = createStatusRecheck({
+  fetchApplication: async (applicationId) => (await ashbyPost("application.info", { applicationId })).results,
+  mapWithConcurrency,
+});
 
 function authHeader() {
   return `Basic ${Buffer.from(`${config.ashbyApiKey}:`).toString("base64")}`;
@@ -1013,6 +1021,24 @@ async function listIssues(options = {}) {
   availabilitySubmitted.sort((a, b) => b.hoursWaiting - a.hoursWaiting);
   rescheduledInterviews.sort((a, b) => b.rescheduleCount - a.rescheduleCount);
 
+  // Re-check the status of everything about to be shown as something to
+  // chase (statusRecheck.js). Not Interviews Today: that's a record, not a
+  // queue. A fresh read also refreshes applicationInfoCache, so the next
+  // refresh drops an archived candidate at summarizeApplications too.
+  const chaseLists = { readyToSchedule, feedbackOverdue, needsScheduling, availabilitySubmitted, rescheduledInterviews };
+  const recheck = await statusRecheck.statuses(
+    Object.values(chaseLists).flat().map((r) => r.applicationId),
+    { onFetched: (id, app) => applicationInfoCache.set(id, scheduleUpdatedAtByApplication.get(id) || "", app) }
+  );
+  if (recheck.checkedNow) applicationInfoCache.flush();
+  const shown = {};
+  let dropped = 0;
+  for (const [key, rows] of Object.entries(chaseLists)) {
+    shown[key] = keepActive(rows, recheck.statuses);
+    dropped += rows.length - shown[key].length;
+  }
+  console.log(`[status-recheck] ${recheck.checkedNow} application(s) re-checked this refresh${recheck.failed ? `, ${recheck.failed} couldn't be (kept with cached status)` : ""}; ${dropped} row(s) dropped as no longer Active.`);
+
   // Interviewer training tracker (TRAINING_TRACKER_CLIENT_ID only). Computed
   // here, inside listIssues, rather than as its own SECTION_GROUPS entry
   // specifically so it reuses the `schedules` and `jobByApplicationId` above
@@ -1040,14 +1066,14 @@ async function listIssues(options = {}) {
   }
 
   return {
-    readyToSchedule,
-    feedbackOverdue,
-    needsScheduling,
+    readyToSchedule: shown.readyToSchedule,
+    feedbackOverdue: shown.feedbackOverdue,
+    needsScheduling: shown.needsScheduling,
     interviewerLimits,
-    availabilitySubmitted,
+    availabilitySubmitted: shown.availabilitySubmitted,
     onsiteToday,
     interviewsToday,
-    rescheduledInterviews,
+    rescheduledInterviews: shown.rescheduledInterviews,
     ...training,
   };
 }

@@ -100,6 +100,22 @@ coordinator-authenticated workflow and links to booking and connection pages.
 
 ## Action queue
 
+**Archived candidates never appear on it** (agreed 1 December 2026). The
+queue is for things someone can act on, and its Feedback Overdue rows carry
+the Remind button. Every row about to be shown in Feedback Overdue, Needs
+Scheduling, Availability Submitted, Rescheduled Interviews or Ready to
+schedule (stale rows included) has its application's status re-read from
+Ashby at most every 15 minutes (`src/statusRecheck.js`), and anything no
+longer Active is dropped. Without it, status came from the 24h application
+cache, which archiving doesn't invalidate: on 1 December 4 of Pace's 17
+overdue rows and 1 of Forus's 25 were archived candidates. Cost: about 75
+`application.info` calls per refresh across the seven clients (one per
+chase-list application, each at most every 15 minutes); the first refresh
+after a restart checks every row once. A check that fails keeps the row with
+its cached status. Interviews Today isn't re-checked: it's a record, not a
+queue. The scorecard bot refuses archived applications on its own as well
+(`ashby-scorecard-bot` README § Skip if already submitted).
+
 Feedback Overdue, Needs Scheduling, Availability Submitted, and Rescheduled
 Interviews used to each be their own stacked section. They're now one
 table — no new data, purely a client-side reshaping of the same four

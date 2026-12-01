@@ -172,6 +172,38 @@ function ashbyAuthHeader() {
 }
 
 /**
+ * The application's current status ("Active", "Archived", "Hired", ...),
+ * or `null` when we can't check (no API key, or the call failed). Read fresh
+ * on every send: a reminder must never chase a scorecard for a candidate
+ * who has been archived (agreed 1 December 2026). `null` goes ahead, like
+ * listSubmittedFeedback below: the dashboard has re-checked status within
+ * 15 minutes before it shows the row.
+ */
+async function applicationStatus(applicationId) {
+  if (!applicationId || !config.ashbyApiKey) return null;
+  try {
+    const res = await fetch("https://api.ashbyhq.com/application.info", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: ashbyAuthHeader(),
+      },
+      body: JSON.stringify({ applicationId }),
+    });
+    if (!res.ok) {
+      console.warn(`[ashby] application.info (status) -> HTTP ${res.status}`);
+      return null;
+    }
+    const json = await res.json();
+    return (json.results && json.results.status) || null;
+  } catch (err) {
+    console.warn("[ashby] application status check failed:", err.message);
+    return null;
+  }
+}
+
+/**
  * List feedback/scorecards already submitted for an application.
  *
  * Returns an array of { submitterEmail, submitterUserId, interviewEventId }
@@ -358,6 +390,7 @@ module.exports = {
   parseWebhook,
   enrichApplication,
   listSubmittedFeedback,
+  applicationStatus,
   getInterviewInfo,
   interviewExclusionReason,
   interviewIdForEvent,

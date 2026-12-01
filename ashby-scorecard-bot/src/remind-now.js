@@ -80,11 +80,17 @@ function createRemindNow({ filterAlreadySubmitted, sendManualReminder, interview
 
     const sent = [];
     const skipped = [];
-    const { recipients, verified } = await filterAlreadySubmitted({
+    const { recipients, verified, archived } = await filterAlreadySubmitted({
       applicationId: request.applicationId,
       interviewEventId: request.interviewEventId,
       interviewers: request.interviewers,
     });
+    // Archived since the dashboard last checked: nobody is reminded.
+    if (archived) {
+      for (const i of request.interviewers) skipped.push({ name: i.name, reason: "candidate archived" });
+      log.log(`[remind] ${request.requestedByEmail} asked for event ${request.interviewEventId}: candidate archived, sent 0.`);
+      return { sent, skipped, rechecked: true };
+    }
     const stillOwe = new Set(recipients);
     for (const i of request.interviewers) if (!stillOwe.has(i)) skipped.push({ name: i.name, reason: "already submitted" });
 

@@ -196,6 +196,14 @@ is normally still in Application Review and any status).
   collapsible section per role whose CLOSED header carries the headline
   numbers; keep them there (comparing roles mustn't need opening them).
   README § Sourcing tab.
+- `src/statusRecheck.js` (1 December 2026): archived candidates never appear
+  on the Action queue. Rows about to be shown in Feedback Overdue / Needs
+  Scheduling / Availability Submitted / Rescheduled / Ready to schedule get
+  their status re-read at most every 15 minutes (~75 calls a refresh across
+  all clients); not Active = dropped; a failed check keeps the row. Don't
+  widen it to every application, don't shorten it to every refresh (that was
+  ~225 a refresh), and don't add Interviews Today (a record, not a queue)
+  without a fresh decision.
 - `src/reminder-route.js`, `src/reminder-history.js` — the Remind button on
   Feedback Overdue rows, only where `REMINDER_BOT_URL` and `REMINDER_BOT_SECRET`
   are set (Pace). The dashboard never sends a Slack message itself: it asks the

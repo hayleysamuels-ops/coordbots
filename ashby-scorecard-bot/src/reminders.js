@@ -6,6 +6,7 @@ const config = require("./config");
 const {
   enrichApplication,
   listSubmittedFeedback,
+  applicationStatus,
   getInterviewInfo,
   interviewExclusionReason,
   interviewIdForEvent,
@@ -238,8 +239,16 @@ async function applyWebhook(parsed) {
  * listSubmittedFeedback returns null and we remind everyone — better a
  * redundant nudge than a missed scorecard.
  */
-async function filterAlreadySubmitted(reminder) {
-  const submitted = await listSubmittedFeedback(reminder.applicationId);
+// Who still gets a DM. Shared by both routes (the automatic stages below and
+// the dashboard's POST /remind), so the archived rule holds on either: an
+// archived candidate's application gets NO reminder, to anyone, and
+// `archived: true` says why. A status we couldn't read goes ahead.
+async function filterAlreadySubmitted(reminder, { statusOf = applicationStatus, submittedFor = listSubmittedFeedback } = {}) {
+  const [status, submitted] = await Promise.all([statusOf(reminder.applicationId), submittedFor(reminder.applicationId)]);
+  if (status === "Archived") {
+    console.log(`[reminders] Event ${reminder.interviewEventId}: candidate's application is archived; no reminder.`);
+    return { recipients: [], verified: true, archived: true };
+  }
   if (!submitted) return { recipients: reminder.interviewers, verified: false };
 
   const hasSubmitted = (interviewer) =>
@@ -280,7 +289,7 @@ async function fireStage(reminder, stage, stageIndex) {
     reminder.jobTitle = reminder.jobTitle || enriched.jobTitle;
   }
 
-  const { recipients, verified } = await filterAlreadySubmitted(reminder);
+  const { recipients, verified, archived } = await filterAlreadySubmitted(reminder);
 
   // Mark this stage done regardless of outcome.
   stage.sent = true;
@@ -296,7 +305,7 @@ async function fireStage(reminder, stage, stageIndex) {
         }
       });
       console.log(
-        `[reminders] Event ${reminder.interviewEventId}: all submitted — remaining reminders cancelled.`
+        `[reminders] Event ${reminder.interviewEventId}: ${archived ? "application archived" : "all submitted"} — remaining reminders cancelled.`
       );
     } else {
       console.log(

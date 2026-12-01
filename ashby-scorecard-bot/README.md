@@ -178,6 +178,14 @@ different round on the same application doesn't suppress this reminder. If the
 API key is missing or the call fails, the bot errs on the side of reminding
 everyone rather than risk skipping someone who hasn't submitted.
 
+**Archived candidates get no reminder, by either route** (agreed 1 December
+2026). In the same check, the bot reads the application's current status
+(`application.info`); if it's Archived, nobody is messaged. On the automatic
+route that also cancels the interview's remaining stages; on `POST /remind`
+each person comes back skipped as "candidate archived". A status the bot
+can't read goes ahead, since the dashboard re-checks status within 15
+minutes before it shows the row. One extra call per send.
+
 ## Reminder schedule
 
 Each interview gets a series of reminders, timed off its end time and set by
