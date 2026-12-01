@@ -2065,7 +2065,7 @@ button#refresh-btn.spinning {
   max-width: 28px;
   height: 0;
 }
-.oh-week.is-settling .oh-bar-replied {
+.oh-bar.is-settling .oh-bar-replied {
   background: repeating-linear-gradient(45deg, var(--stage-4) 0 3px, var(--stage-2) 3px 6px);
 }
 .oh-week-label,
@@ -2076,7 +2076,18 @@ button#refresh-btn.spinning {
   white-space: nowrap;
 }
 .oh-week-label { margin-top: 4px; color: var(--text-muted); }
-.oh-week-count { color: var(--text-primary); }
+.oh-week-count { color: var(--text-primary); line-height: 1.5; }
+.oh-week-count.is-settling { color: var(--text-muted); }
+.oh-week-none { color: var(--text-muted); font-size: 10px; white-space: normal; text-align: center; line-height: 1.3; }
+/* Row names for the counts: no bar, left-aligned, never squeezed. */
+.oh-week.oh-week-keys {
+  flex: 0 0 auto;
+  min-width: 0;
+  align-items: flex-start;
+  padding-right: 6px;
+}
+.oh-week-keys .oh-bar-track { border-bottom-color: transparent; }
+.oh-week-keys .oh-week-count { color: var(--text-muted); }
 .oh-note { margin: 8px 0 0; }
 
 /* One collapsible section per role in Outbound. Closed, the summary carries

@@ -142,6 +142,10 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
   const senders = new Map();
   let historyPending = 0;
   let reachedScreen = 0;
+  // By the week the enrollment STARTED (cohort), for the health chart.
+  const screenedByWeek = new Map();
+  const pendingByWeek = new Map();
+  const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const l of linked) {
     const s = senders.get(l.sender.email) || { email: l.sender.email, name: l.sender.name, count: 0 };
     s.count += 1;
@@ -156,9 +160,10 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
     }
     const role = roleByJob.get(l.app.job && l.app.job.id);
     const history = histories.get(l.app.id);
-    if (!history) historyPending += 1;
+    const cohortWeek = weekKey(Date.parse(l.enrollment.createdAt));
+    if (!history) { historyPending += 1; bump(pendingByWeek, cohortWeek); }
     const furthestOrder = history && role ? furthestOrderAfter(history, Date.parse(l.enrollment.createdAt), role) : null;
-    if (furthestOrder !== null && role.screen && furthestOrder >= role.screen.order) reachedScreen += 1;
+    if (furthestOrder !== null && role.screen && furthestOrder >= role.screen.order) { reachedScreen += 1; bump(screenedByWeek, cohortWeek); }
     records.push({
       ...roleOf(l.app),
       senderEmail: l.sender.email,
@@ -236,7 +241,7 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
     replies,
     // The health strip at the top of Outbound: every sequence, every sender,
     // never filtered. See outboundHealth().
-    health: outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal: linked.length, reachedScreen, historyPending }),
+    health: outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal: linked.length, reachedScreen, historyPending, screenedByWeek, pendingByWeek }),
   };
 }
 
@@ -253,6 +258,16 @@ const CLOSED_STATUSES = new Set(["Completed", "Cancelled"]);
 // Pace's templates run up to four emails three weekdays apart (about nine
 // days), with replies after that.
 const SETTLING_DAYS = 14;
+
+// The same for reaching a screen, counted under the week the sequence
+// started. Pace, 1 December 2026: the six who reached Intro Screen did so
+// 3.3 to 20.3 days after their sequence started (median 8.3). Six people
+// can't set a firm rule; revisit once there are more.
+const SCREEN_SETTLING_DAYS = 21;
+
+// Below this many weeks with sends whose screens have settled, the chart
+// says there's too little history to read a trend. Counts only either way.
+const MIN_TREND_WEEKS = 6;
 
 // The health strip, agreed 1 December 2026. Always every sequence in Ashby
 // and every sender: the reply figure can't be filtered, and a strip where
@@ -271,7 +286,13 @@ const SETTLING_DAYS = 14;
 //   from the first week with a send in the window up to this week, empty
 //   weeks included: a run of zeros at the end is the point. Replies come
 //   from Ashby's report, matched to our weeks by its week label.
-function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal, reachedScreen, historyPending }) {
+// - Reached a screen per week (agreed 1 December 2026): by COHORT, the week
+//   the sequence started, never the week the screen happened. Ashby files
+//   replies under the week sent, so all three series count the same people.
+//   Counts only, no weekly rates: at Pace a week holds one to three. A
+//   "reached Intro Screen" is the lead's activation: none of Pace's
+//   enrolled applications stopped in Application Review on the way.
+function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal, reachedScreen, historyPending, screenedByWeek = new Map(), pendingByWeek = new Map() }) {
   let running = 0, lastStarted = -Infinity, sent7 = 0, sentPrior7 = 0;
   const since = now - days * DAY;
   const sentByWeek = new Map();
@@ -323,6 +344,10 @@ function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal,
         replied: a ? a.replied : null,
         ashbyTotal: a ? a.total : null,
         settling: now - weekEnd < SETTLING_DAYS * DAY,
+        // Cohort: of this week's sends, how many have reached a screen since.
+        screened: screenedByWeek.get(wk) || 0,
+        screenSettling: now - weekEnd < SCREEN_SETTLING_DAYS * DAY,
+        historyPending: pendingByWeek.get(wk) || 0,
       });
       wk = weekKey(Date.parse(wk) + 7 * DAY + 36 * 60 * 60 * 1000);
     }
@@ -340,6 +365,10 @@ function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal,
     weeks,
     unplacedReplyWeeks,
     settlingDays: SETTLING_DAYS,
+    screenSettlingDays: SCREEN_SETTLING_DAYS,
+    settledWeeks: weeks.filter((w) => w.sent > 0 && !w.screenSettling).length,
+    weeksWithSends: weeks.filter((w) => w.sent > 0).length,
+    minTrendWeeks: MIN_TREND_WEEKS,
   };
 }
 

@@ -298,3 +298,50 @@ test('health in buildSourcing: every enrollment in the window, screens from hist
   assert.equal(out.health.running, 1);
   assert.equal(out.health.sent7, 1);
 });
+
+// ---- Reached a screen per week, by cohort (agreed 1 December 2026) ----
+
+test('health weeks: screens count under the week the sequence STARTED, never the week of the screen', () => {
+  // Sequenced Mon 9 Nov, screened 25 Nov: counts in 9 Nov's week.
+  const now = Date.parse('2026-12-01T15:00:00Z');
+  const enr = (id, startIso, applicationId) => ({ ...enrollment(id, { applicationId }), createdAt: startIso });
+  const out = buildSourcing({
+    jobIds: [JOB_PM],
+    enrollments: [enr('e1', '2026-11-09T15:00:00Z', 'a1'), enr('e2', '2026-11-10T15:00:00Z', 'a2'), enr('e3', '2026-11-04T15:00:00Z', 'a3'), enr('e4', '2026-11-19T15:00:00Z', null)],
+    apps: [app('a1', { status: 'Active', at: 's-scr' }), app('a2'), app('a3', { status: 'Active', at: 's-scr' })],
+    histories: new Map([
+      ['a1', [{ stageId: 's-scr', title: 'Intro Screen', enteredStageAt: '2026-11-25T15:00:00Z' }]],
+      ['a2', [{ stageId: 's-rev', title: 'Application Review', enteredStageAt: '2026-11-12T15:00:00Z' }]],
+      // a3: no history read yet.
+    ]),
+    schedules: [], roleOf, defaultSenders: [],
+    templates: new Map(), stagesByPlan: new Map([[PLAN, STAGES]]),
+    now, days: 90, weekKey: NY,
+  });
+  const w = Object.fromEntries(out.health.weeks.map((x) => [x.week, x]));
+  assert.equal(w['2026-11-09'].sent, 2);
+  assert.equal(w['2026-11-09'].screened, 1); // Application Review is not a screen
+  assert.equal(w['2026-11-23'].screened, 0); // the week the screen happened
+  assert.equal(w['2026-11-02'].screened, 0);
+  assert.equal(w['2026-11-02'].historyPending, 1);
+  assert.equal(w['2026-11-16'].screened, 0); // unlinked: sent, can't screen
+  assert.equal(out.health.reachedScreen, 1);
+});
+
+test('health weeks: screens settle 21 days after the week ends, replies 14', () => {
+  const enrollments = ['2026-11-04T15:00:00Z', '2026-11-10T15:00:00Z', '2026-11-19T15:00:00Z'].map((t) => at(t));
+  const h = health({ enrollments, now: Date.parse('2026-12-01T15:00:00Z') });
+  // Weeks end 9, 16, 23 Nov: 22, 15 and 8 days ago.
+  assert.deepEqual(h.weeks.map((w) => [w.week, w.settling, w.screenSettling]), [
+    ['2026-11-02', false, false], ['2026-11-09', false, true], ['2026-11-16', true, true], ['2026-11-23', true, true], ['2026-11-30', true, true],
+  ]);
+  assert.equal(h.weeksWithSends, 3);
+  assert.equal(h.settledWeeks, 1);
+  assert.equal(h.minTrendWeeks, 6);
+});
+
+test('health weeks: no cohort maps (older caller) means zero screens, not a crash', () => {
+  const h = health({ enrollments: [at('2026-11-24T15:00:00Z')] });
+  assert.equal(h.weeks[0].screened, 0);
+  assert.equal(h.weeks[0].historyPending, 0);
+});

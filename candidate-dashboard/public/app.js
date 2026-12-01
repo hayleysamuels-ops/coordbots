@@ -1762,50 +1762,80 @@
       ${outboundWeeksHtml(health, replies)}`;
   }
 
-  // Sequences started per week (ours), with Ashby's replies shaded at the
-  // base of each bar: one axis, replies are a subset of sent. Empty weeks
-  // after the last send stay on the chart; they're the point.
+  // Per week, by the week the sequence STARTED (cohort): sequences started
+  // (ours), Ashby's replies shaded at the base of each bar (one axis:
+  // replies are a subset of sent), and how many of that week's people have
+  // reached a screen since (ours). Counts only, no weekly rates: a week
+  // holds one to three screens at Pace. Empty weeks after the last send
+  // stay on the chart; they're the point.
   function outboundWeeksHtml(health, replies) {
     const weeks = health.weeks || [];
     if (!weeks.length) return "";
     const withReplies = !!(replies && !replies.error && weeks.some((w) => w.replied !== null));
     const max = Math.max(1, ...weeks.map((w) => Math.max(w.sent, w.ashbyTotal || 0)));
-    const anySettling = withReplies && weeks.some((w) => w.settling && w.sent > 0);
+    let anySettling = false;
+    const num = (n, settling) => {
+      if (settling) anySettling = true;
+      return `<span class="oh-week-count${settling ? " is-settling" : ""}">${n}${settling ? "*" : ""}</span>`;
+    };
     const cols = weeks.map((w) => {
       const label = shortDate(Date.parse(w.week) + 12 * 60 * 60 * 1000);
       const sentH = (w.sent / max) * 100;
       const repliedH = w.replied ? (w.replied / max) * 100 : 0;
-      const settling = w.settling && w.sent > 0 && withReplies;
-      const parts = [`Week of ${label}: ${w.sent} sent`];
-      if (w.replied !== null) {
-        parts.push(`${w.replied} replied (Ashby)`);
-        if (w.ashbyTotal !== w.sent) parts.push(`Ashby counted ${w.ashbyTotal} sent`);
+      const repliesSettling = w.settling && w.sent > 0 && withReplies;
+      const screenSettling = w.screenSettling && w.sent > 0;
+      const parts = [`Sequences started the week of ${label}: ${w.sent}`];
+      if (w.sent > 0) {
+        if (w.replied !== null) {
+          parts.push(`${w.replied} replied (Ashby)`);
+          if (w.ashbyTotal !== w.sent) parts.push(`Ashby counted ${w.ashbyTotal} sent`);
+        }
+        parts.push(`${w.screened} reached a screen since`);
+        if (repliesSettling) parts.push("replies may still come in");
+        if (screenSettling) parts.push("screens may still come");
+        if (w.historyPending) parts.push(`history still being read for ${w.historyPending}`);
       }
-      if (settling) parts.push("replies may still come in");
       const tip = parts.join(" · ");
-      const count = w.replied !== null ? `${w.replied}/${w.ashbyTotal}` : `${w.sent}`;
+      const counts = w.sent > 0
+        ? num(w.sent, false)
+          + (withReplies ? num(w.replied === null ? "—" : w.replied, repliesSettling) : "")
+          + num(w.screened, screenSettling)
+        : `<span class="oh-week-count oh-week-none">none sent</span>`;
       return `
-        <div class="oh-week${settling ? " is-settling" : ""}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" role="img">
+        <div class="oh-week" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" role="img">
           <div class="oh-bar-track">
             ${w.sent > 0
-              ? `<div class="oh-bar" style="height:${sentH}%">${repliedH ? `<div class="oh-bar-replied" style="height:${(repliedH / sentH) * 100}%"></div>` : ""}</div>`
+              ? `<div class="oh-bar${repliesSettling ? " is-settling" : ""}" style="height:${sentH}%">${repliedH ? `<div class="oh-bar-replied" style="height:${(repliedH / sentH) * 100}%"></div>` : ""}</div>`
               : `<div class="oh-bar-zero"></div>`}
           </div>
           <span class="oh-week-label">${escapeHtml(label)}</span>
-          <span class="oh-week-count">${count}${settling ? "*" : ""}</span>
+          ${counts}
         </div>`;
     });
+    // Row names for the counts under the bars.
+    const keys = `
+      <div class="oh-week oh-week-keys" aria-hidden="true">
+        <div class="oh-bar-track"></div>
+        <span class="oh-week-label">&nbsp;</span>
+        <span class="oh-week-count">Sent</span>
+        ${withReplies ? `<span class="oh-week-count">Replied</span>` : ""}
+        <span class="oh-week-count">Screen</span>
+      </div>`;
     const legend = withReplies
       ? `<span class="oh-legend"><span class="oh-key"><span class="oh-swatch oh-swatch-sent"></span>Sent</span><span class="oh-key"><span class="oh-swatch oh-swatch-replied"></span>Replied (Ashby)</span></span>`
       : "";
     const notes = [];
-    notes.push(withReplies ? "Under each week: replied / sent, Ashby's figures." : "Under each week: sequences started.");
-    if (anySettling) notes.push(`* Replies may still come in: Ashby files a reply under the week the sequence was sent, and a week is counted as settled ${health.settlingDays} days after it ends.`);
+    notes.push(`Each week counts the people sequenced that week.${withReplies ? " Replied is Ashby's figure, which it files under the week sent." : ""} Screen is ours: how many of them have reached Intro Screen since, whenever that was.`);
+    if (anySettling) notes.push(`* Still settling: ${withReplies ? `replies for ${health.settlingDays} days after the week ends, ` : ""}screens for ${health.screenSettlingDays}.`);
+    if (health.weeksWithSends && health.settledWeeks < health.minTrendWeeks) {
+      const n = health.weeksWithSends;
+      notes.push(`${n} week${n === 1 ? "" : "s"} of outreach so far, ${health.settledWeeks} settled: too few to read a trend.`);
+    }
     if (health.unplacedReplyWeeks) notes.push(`${health.unplacedReplyWeeks} of Ashby's report weeks had a label we couldn't read as a date, so they're in the total but not on the chart.`);
     return `
       <div class="oh-chart">
-        <div class="oh-chart-head"><span class="oh-chart-title">Sequences started per week</span>${legend}</div>
-        <div class="oh-weeks">${cols.join("")}</div>
+        <div class="oh-chart-head"><span class="oh-chart-title">By the week the sequence was sent</span>${legend}</div>
+        <div class="oh-weeks">${keys}${cols.join("")}</div>
         <p class="column-sub oh-note">${notes.join(" ")}</p>
       </div>`;
   }

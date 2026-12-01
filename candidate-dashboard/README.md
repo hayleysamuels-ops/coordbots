@@ -607,6 +607,24 @@ top of Outbound, so the state of outreach reads without opening any role.
   week counts as settled 14 days after it ends; until then it's marked
   "replies may still come in". Report weeks are placed by their ISO date
   label; a label that isn't one is counted on the page, never guessed.
+- **Reached a screen, per week, by cohort** (agreed 1 December 2026):
+  under each bar, sent / replied / screen, where screen is how many of
+  that week's people have reached Intro Screen since, whenever it
+  happened. Never by the week the screen happened: Ashby files replies
+  under the week sent, so all three rows count the same people, and the
+  "what happened this week" view is Pipeline's initial screens. Reaching
+  Intro Screen is the lead's activation at Pace: checked 1 December, all
+  six enrolled applications that left Lead went straight to Intro Screen,
+  none through Application Review. Screens settle 21 days after the week
+  ends (Pace: 3.3 to 20.3 days from sequence start, median 8.3, over six
+  people; revisit with more). A settling number is marked *, a week with
+  no sends says "none sent".
+- **Counts only, no trend yet.** At Pace a week holds one to three
+  screens, so a weekly rate would move more than a point per person.
+  Until six weeks with sends have settled screens, the chart says how many
+  weeks there are and that it's too few to read a trend. The reply report
+  covers the last 3 months, so the reply row can never run longer than
+  about 13 weeks without changing the report or keeping our own copy.
 - **No targets.** No benchmark exists for Pace, published reply rates
   count different things, and at these volumes a colour would mostly
   react to noise. Trend and counts only, in the stage greys.
