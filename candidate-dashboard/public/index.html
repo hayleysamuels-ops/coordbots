@@ -39,6 +39,7 @@
     <button type="button" class="tab-btn is-active" data-tab="dashboard" aria-pressed="true">Dashboard</button>
     <button type="button" class="tab-btn" data-tab="interviewers" aria-pressed="false">Interviewer Info</button>
     <button type="button" class="tab-btn" data-tab="offers" aria-pressed="false">Offers</button>
+    <button type="button" class="tab-btn" data-tab="sourcing" aria-pressed="false">Sourcing</button>
     <button type="button" class="tab-btn" data-tab="feedback" aria-pressed="false" data-key-tab="feedbackLeaderboard">Feedback Leaderboard</button>
     <!-- scheduling:start -->
     <button type="button" class="tab-btn" data-tab="scheduling" aria-pressed="false">Scheduling</button>
@@ -274,6 +275,54 @@
           Offers the candidate has accepted in the last 7 days.
         </p>
         <div class="cards" id="cards-offersSigned"></div>
+      </section>
+    </main>
+    </div>
+  </div>
+
+  <!-- Sourcing (Pace only, SOURCING_JOBS): two populations kept apart. The
+       first two sections are outbound (sequence enrollments) and follow
+       "Sent by"; Pipeline is applications on the same roles and doesn't.
+       All three follow the shared filter above the tabs. -->
+  <div id="tab-sourcing" class="tab-panel" hidden>
+    <div class="page-with-margin">
+    <main class="page-stack">
+      <div class="sender-bar" id="sender-bar" role="group" aria-label="Sent by">
+        <span class="filter-bar-label">Sent by</span>
+        <div class="sender-chips" id="sender-chips"></div>
+      </div>
+
+      <section id="sourcingOutbound" class="column wide-section" data-key="sourcingOutbound">
+        <h2>Outbound</h2>
+        <span class="section-updated muted" id="updated-sourcingOutbound"></span>
+        <p class="column-sub" id="sourcingOutbound-sub">
+          Sourcing sequence enrollments, by role, sender and template.
+        </p>
+        <div id="cards-sourcingOutbound"></div>
+        <!-- Ashby's own reply count for all roles (SOURCING_REPLY_REPORT_ID):
+             one figure, never split by sender or role. -->
+        <p class="sourcing-replies" id="sourcingOutbound-replies" hidden></p>
+        <p class="column-sub sourcing-footnote" id="sourcingOutbound-footnote"></p>
+      </section>
+
+      <section id="sourcingConversion" class="column wide-section" data-key="sourcingConversion">
+        <h2>Outbound to screen <span class="calc-tag">Calculated by us</span></h2>
+        <span class="section-updated muted" id="updated-sourcingConversion"></span>
+        <p class="column-sub" id="sourcingConversion-sub">
+          Of the people enrolled, how many went on to each interview stage.
+        </p>
+        <div id="cards-sourcingConversion"></div>
+        <p class="column-sub sourcing-footnote" id="sourcingConversion-footnote"></p>
+      </section>
+
+      <section id="sourcingPipeline" class="column wide-section" data-key="sourcingPipeline">
+        <h2>Pipeline</h2>
+        <span class="section-updated muted" id="updated-sourcingPipeline"></span>
+        <p class="column-sub">
+          Everyone currently on these roles, however they arrived. A different set of
+          people from the outbound numbers above, so "Sent by" doesn't apply here.
+        </p>
+        <div id="cards-sourcingPipeline"></div>
       </section>
     </main>
     </div>

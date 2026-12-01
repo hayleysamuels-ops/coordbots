@@ -1874,3 +1874,87 @@ button#refresh-btn.spinning {
   outline: 3px solid var(--text-primary);
   outline-offset: 3px;
 }
+
+/* ---- Sourcing tab (Pace only) ----
+   "Sent by" chips reuse .signal-chip (selected = ink fill). No hues: the
+   page shows counts, not states, so everything stays neutral (DESIGN.md
+   § Principles). */
+.sender-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.sender-bar[hidden] { display: none; }
+.sender-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Says out loud that a number is ours, not Ashby's. Neutral outline: an
+   entity-chip qualifier in mono uppercase, not a state. */
+.calc-tag {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.sourcing-table .lb-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.sourcing-table .sourcing-role { font-weight: 600; }
+.sourcing-table .sourcing-others td {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.sourcing-footnote { margin-top: 12px; }
+
+.pipeline-role + .pipeline-role {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-default);
+}
+.pipeline-role-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pipeline-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.pipeline-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 80px;
+}
+.pipeline-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  color: var(--text-primary);
+}
+.pipeline-stage {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pipeline-role .column-sub { margin-top: 10px; }
+.sourcing-replies {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.sourcing-replies[hidden] { display: none; }
+.sourcing-replies .calc-tag { margin: 0 6px 0 0; }

@@ -23,6 +23,7 @@ const STAGE_LOOKUPS_PER_REFRESH = 100;
 const { createFeedbackSync } = require("./feedback-sync");
 const { createSyncStateFile } = require("./syncStateFile");
 const { buildLeaderboard } = require("./feedback-leaderboard");
+const { buildSourcing, linkEnrollments, summarizeReplyReport } = require("./sourcing");
 
 function authHeader() {
   return `Basic ${Buffer.from(`${config.ashbyApiKey}:`).toString("base64")}`;
@@ -318,6 +319,8 @@ const scheduleSync = createScheduleSync({
     8,
     config.feedbackLeaderboardEnabled ? config.feedbackLeaderboardDays + 2 : 0,
     config.interviewerLoadEnabled ? INTERVIEWER_LOAD_ROSTER_DAYS + 2 : 0,
+    // The Sourcing tab's initial screens: this week and last.
+    config.sourcingEnabled ? 15 : 0,
   ),
   // Kept on the volume so a redeploy doesn't re-read every schedule ever.
   store: createSyncStateFile("schedule-sync.json"),
@@ -1090,6 +1093,123 @@ async function listFeedbackLeaderboard() {
   });
 }
 
+// The Sourcing tab's Ashby inputs (rules in sourcing.js). Sequences,
+// templates, the tab's applications and their interview plans change
+// slowly, so they're read at most every SOURCING_READ_EVERY_MS, one page at
+// a time (the key is shared with the live dashboard): at Pace, 30 November
+// 2026, that's 3 sequence.list pages, 1 template page, about 20
+// application.list pages over the three jobs and one interviewStage.list per
+// plan. Refreshes in between reuse them and cost nothing here.
+const SOURCING_READ_EVERY_MS = 30 * 60 * 1000;
+// Stage history comes from application.info (it embeds applicationHistory),
+// one call per enrolled application, cached on the volume
+// (applicationInfoCache) and re-read when application.list's updatedAt
+// changes. A first fill (Pace: about 200) is spread over refreshes.
+const SOURCING_HISTORY_LOOKUPS_PER_REFRESH = 100;
+let sourcingInputs = null;
+
+async function readSourcingInputs() {
+  if (sourcingInputs && Date.now() - sourcingInputs.at < SOURCING_READ_EVERY_MS) return sourcingInputs;
+  const enrollments = await fetchAllPages("sequence.list", { limit: 100 });
+  const templateList = await fetchAllPages("sequenceTemplate.list", { limit: 100 });
+  const apps = [];
+  for (const jobId of config.sourcingJobIds) apps.push(...(await fetchAllPages("application.list", { limit: 100, jobId })));
+  const planIds = [...new Set(apps.map((a) => a.currentInterviewStage && a.currentInterviewStage.interviewPlanId).filter(Boolean))];
+  const stagesByPlan = new Map();
+  for (const interviewPlanId of planIds) stagesByPlan.set(interviewPlanId, await fetchAllPages("interviewStage.list", { limit: 100, interviewPlanId }));
+  sourcingInputs = {
+    at: Date.now(),
+    replies: await readReplyReport(),
+    enrollments,
+    templates: new Map(templateList.map((t) => [t.id, t.title || ""])),
+    apps,
+    stagesByPlan,
+  };
+  return sourcingInputs;
+}
+
+// Ashby's own reply figure from the saved report (SOURCING_REPLY_REPORT_ID).
+// One report.synchronous call per sourcing read (Ashby allows 15 report
+// starts a minute per org). A failure is shown on the page as what Ashby
+// said, never as zero, and never takes the rest of the tab down.
+async function readReplyReport() {
+  if (!config.sourcingReplyReportId) return null;
+  try {
+    const json = await ashbyPost("report.synchronous", { reportId: config.sourcingReplyReportId });
+    const r = json.results || {};
+    if (r.status && r.status !== "complete") throw new Error(`report ${r.status}${r.failureReason ? `: ${r.failureReason}` : ""}`);
+    return summarizeReplyReport(r.reportData);
+  } catch (err) {
+    console.warn("[ashby] reply report unreadable:", err.message);
+    return { error: err.message };
+  }
+}
+
+// applicationId -> applicationHistory[], for the given applications. Missing
+// = not read yet (counted as pending on the page). The signature is the
+// application's own updatedAt from application.list, an exact change signal.
+// listIssues() keys the same cache on a schedule's updatedAt, so an enrolled
+// candidate who also has an interview this month is re-read by whichever
+// asks second: a few extra calls, never a wrong answer.
+async function sourcingHistories(apps) {
+  const histories = new Map();
+  const due = [];
+  for (const app of apps) {
+    const cached = applicationInfoCache.get(app.id, app.updatedAt || "");
+    if (cached) histories.set(app.id, cached.applicationHistory || []);
+    else due.push(app);
+  }
+  await mapWithConcurrency(due.slice(0, SOURCING_HISTORY_LOOKUPS_PER_REFRESH), 4, async (app) => {
+    try {
+      const json = await ashbyPost("application.info", { applicationId: app.id });
+      applicationInfoCache.set(app.id, app.updatedAt || "", json.results);
+      histories.set(app.id, json.results.applicationHistory || []);
+    } catch (err) {
+      console.warn(`[ashby] application.info failed for ${app.id} (sourcing):`, err.message);
+    }
+  });
+  // Past this refresh's lookups: an older copy, whatever its age, beats
+  // nothing (history only grows, so it can undercount, never overcount).
+  for (const app of due) {
+    if (histories.has(app.id)) continue;
+    const old = applicationInfoCache.peek(app.id);
+    if (old) histories.set(app.id, old.applicationHistory || []);
+  }
+  applicationInfoCache.flush();
+  return histories;
+}
+
+/**
+ * The Sourcing tab (rules in sourcing.js): sourcing sequence enrollments by
+ * sender and role, our enrollment → screen conversion, and the roles'
+ * pipeline by stage with initial screens this week and last. Its own
+ * SECTION_GROUPS entry in issues.js, so it never holds up the Dashboard.
+ */
+async function listSourcing() {
+  const inputs = await readSourcingInputs();
+  const [schedules, users] = await Promise.all([scheduleSync.schedules(), listUsers()]);
+  const now = Date.now();
+  const linked = linkEnrollments({ enrollments: inputs.enrollments, apps: inputs.apps, now, days: config.sourcingDays });
+  const enrolledApps = [...new Map(linked.filter((l) => l.app).map((l) => [l.app.id, l.app])).values()];
+  const histories = await sourcingHistories(enrolledApps);
+  const userByEmail = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+  return buildSourcing({
+    jobIds: config.sourcingJobIds,
+    enrollments: inputs.enrollments,
+    templates: inputs.templates,
+    apps: inputs.apps,
+    histories,
+    stagesByPlan: inputs.stagesByPlan,
+    schedules,
+    roleOf: roleFromApplication,
+    defaultSenders: config.sourcingDefaultSenders.map((email) => ({ email, name: (userByEmail.get(email) || {}).name || email })),
+    now,
+    days: config.sourcingDays,
+    weekKey: (ms) => weekKey(ms, config.displayTimeZone),
+    replies: inputs.replies,
+  });
+}
+
 // Classify an application's source into "Referral" / "Agency", or null if
 // it's neither. Matches on the sourceType title rather than a hardcoded id,
 // via config.sourceReferralKeywords/sourceAgencyKeywords substrings — every
@@ -1565,6 +1685,7 @@ module.exports = {
   listInterviewerTraining,
   listOffers,
   listFeedbackLeaderboard,
+  listSourcing,
   getApiCallCount,
   getApiCallCountByEndpoint,
   feedbackOwers,

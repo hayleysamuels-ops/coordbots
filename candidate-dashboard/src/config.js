@@ -95,6 +95,9 @@ const SECTION_KEYS = [
   "rescheduledInterviews",
   "interviewerTraining",
   "feedbackLeaderboard",
+  "sourcingOutbound",
+  "sourcingConversion",
+  "sourcingPipeline",
   "offersNotYetSent",
   "offersAwaitingAcceptance",
   "offersSigned",
@@ -321,6 +324,20 @@ const config = {
   feedbackLeaderboardDays: number("FEEDBACK_LEADERBOARD_DAYS", 90),
   feedbackLeaderboardMinInterviews: number("FEEDBACK_LEADERBOARD_MIN_INTERVIEWS", 8),
 
+  // Sourcing tab (src/sourcing.js): on only where SOURCING_JOBS lists Ashby
+  // job ids (Pace: Agent PM NY, Enterprise AE NY, Member of Technical Staff
+  // NY). The tab covers those jobs only; the shared filter narrows inside
+  // them. SOURCING_DEFAULT_SENDERS: sending mailboxes (emails) the "Sent by"
+  // selection starts on, listed even at zero. SOURCING_DAYS: how far back an
+  // enrollment's start counts.
+  sourcingJobIds: exactList("SOURCING_JOBS", []),
+  sourcingDefaultSenders: list("SOURCING_DEFAULT_SENDERS", []),
+  sourcingDays: number("SOURCING_DAYS", 90),
+  // A saved Ashby report giving sequences sent by reply received (Ashby has
+  // no reply field on a sequence). Its id, from the report's URL; set in
+  // Railway only. Unset: no reply line.
+  sourcingReplyReportId: (process.env.SOURCING_REPLY_REPORT_ID || "").trim(),
+
   // "Offers Signed" section: an offer counts as "signed" once its
   // offerStatus is Ashby's real "CandidateAccepted" value (there's no
   // separate e-signature timestamp exposed), shown if its decidedAt (when
@@ -454,6 +471,18 @@ config.feedbackLeaderboardEnabled = !config.disabledSections.includes("feedbackL
 // exception to DISABLED_SECTIONS being display-only, for the same reason as
 // the leaderboard (what it costs to read).
 config.interviewerLoadEnabled = !config.disabledSections.includes("interviewerLoad");
+
+// Sourcing tab: opt-in, unlike every other section. Without SOURCING_JOBS
+// (every client but Pace) its three sections count as disabled, so the tab
+// never appears and nothing reads sequences; with every one of them in
+// DISABLED_SECTIONS, the same. Its own exception to DISABLED_SECTIONS being
+// display-only, for the same reason as the leaderboard (what it costs to read).
+const SOURCING_SECTION_KEYS = ["sourcingOutbound", "sourcingConversion", "sourcingPipeline"];
+config.sourcingEnabled =
+  config.sourcingJobIds.length > 0 && SOURCING_SECTION_KEYS.some((key) => !config.disabledSections.includes(key));
+if (!config.sourcingEnabled) {
+  config.disabledSections = [...new Set([...config.disabledSections, ...SOURCING_SECTION_KEYS])];
+}
 
 // Scorecard reminders (reminder-route.js): on with both settings. One
 // without the other is a half-finished setup, so say so.

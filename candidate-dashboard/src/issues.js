@@ -78,6 +78,9 @@ let snapshot = {
   // { days, minInterviews, qualifying, top[] } once computed; null before.
   feedbackLeaderboard: null,
   interviewerLoad: null,
+  // Sourcing tab: { days, roles, senders, enrollments, unlinked, ... } once
+  // computed; null before (or always, where SOURCING_JOBS is unset).
+  sourcing: null,
   departments: [],
   thresholds,
   appConfig,
@@ -192,6 +195,20 @@ if (config.interviewerLoadEnabled) {
   });
 }
 
+// Sourcing tab (Pace only: SOURCING_JOBS). One snapshot key, `sourcing`,
+// feeds all three of its sections. Its own group so its reads (sequences,
+// three jobs' applications) never hold up the Dashboard.
+if (config.sourcingEnabled) {
+  SECTION_GROUPS.push({
+    label: "Sourcing",
+    keys: ["sourcing"],
+    fetch: () => timed("listSourcing", ashby.listSourcing()),
+    assign: (snap, result) => {
+      snap.sourcing = result;
+    },
+  });
+}
+
 // Per-section-key { lastUpdated, lastError } — every key in a given
 // SECTION_GROUPS entry always shares the same value (they refresh
 // together), but this is keyed by the individual frontend-facing section
@@ -216,6 +233,7 @@ function describeCounts(group) {
     .map((key) => {
       const value = snapshot[key];
       if (value && !Array.isArray(value) && Array.isArray(value.top)) return `${key}=${value.top.length} shown of ${value.qualifying} qualifying`;
+      if (value && !Array.isArray(value) && Array.isArray(value.enrollments)) return `${key}=${value.enrollments.length} linked enrollments, ${value.unlinked.reduce((n, u) => n + u.count, 0)} unlinked, ${value.historyPending} awaiting stage history`;
       if (value && !Array.isArray(value) && Array.isArray(value.rows)) return `${key}=${value.rows.length} interviewers, ${value.rows.filter((r) => r.week.done + r.week.booked === 0).length} with none this week`;
       return `${key}=${(value || []).length}`;
     })

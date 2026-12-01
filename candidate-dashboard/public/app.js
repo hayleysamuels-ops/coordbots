@@ -159,6 +159,9 @@
       items.push(...((data || {})[key] || []));
     }
     if (!isSectionDisabled("interviewerLoad") && data && data.interviewerLoad) items.push(...(data.interviewerLoad.roles || []));
+    // The Sourcing tab's roles (only where SOURCING_JOBS is set): the same
+    // four fields, so its jobs can be picked even with nobody flagged.
+    if (data && data.sourcing) items.push(...(data.sourcing.pipeline || []), ...(data.sourcing.enrollments || []));
     return items;
   }
 
@@ -1464,6 +1467,275 @@
       ${board.othersAtFull ? `<p class="column-sub leaderboard-others">${board.othersAtFull === 1 ? "1 other" : `${board.othersAtFull} others`} also at 100%.</p>` : ""}`;
   }
 
+  // ---- Sourcing tab (src/sourcing.js holds the rules) ----
+  // "Sent by": which sending mailboxes the outbound sections show first.
+  // Starts on SOURCING_DEFAULT_SENDERS; everyone else is still counted, on a
+  // muted "from others" line under each role, so a role whose outreach is
+  // all someone else's reads as theirs, not as empty. Remembered per browser.
+  let senderSelection = null;
+  const SENDER_STORAGE_KEY = "sourcingSenders";
+
+  function selectedSenders(sourcing) {
+    if (!senderSelection) {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(SENDER_STORAGE_KEY) || "null"); } catch (_) { /* private window */ }
+      senderSelection = new Set(Array.isArray(saved) ? saved : sourcing.senders.filter((s) => s.isDefault).map((s) => s.email));
+    }
+    return senderSelection;
+  }
+
+  function toggleSender(email) {
+    if (senderSelection.has(email)) senderSelection.delete(email);
+    else senderSelection.add(email);
+    try { localStorage.setItem(SENDER_STORAGE_KEY, JSON.stringify([...senderSelection])); } catch (_) { /* not remembered */ }
+    if (lastData) renderSourcing(lastData);
+  }
+
+  document.getElementById("sender-chips")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-sender]");
+    if (btn) toggleSender(btn.dataset.sender);
+  });
+
+  const SEQUENCE_STATUSES = ["Running", "Paused", "Completed", "Cancelled", "Unsubscribed"];
+
+  function countBy(items, keyOf) {
+    const m = new Map();
+    for (const x of items) m.set(keyOf(x), (m.get(keyOf(x)) || 0) + 1);
+    return m;
+  }
+
+  function pct(n, d) {
+    return d ? `${Math.round((n / d) * 100)}%` : "—";
+  }
+
+  // "From others: <name> 56" — named, with counts, most first.
+  function othersLine(items, senderName, describe) {
+    if (!items.length) return "";
+    const bySender = [...countBy(items, (x) => x.senderEmail)].sort((a, b) => b[1] - a[1]);
+    const names = bySender.map(([email, n]) => `${escapeHtml(senderName(email))} ${n}`).join(" · ");
+    return `<tr class="sourcing-others"><td></td><td colspan="99">From others: ${names}${describe ? ` — ${describe}` : ""}</td></tr>`;
+  }
+
+  function renderSourcing(data) {
+    const sourcing = data.sourcing;
+    const status = getSectionStatus(data, "sourcing");
+    const hasError = Boolean(status.lastError);
+    for (const key of ["sourcingOutbound", "sourcingConversion", "sourcingPipeline"]) {
+      renderSectionTimestamp(key, status.lastUpdated, status.lastError);
+    }
+    const senderBar = document.getElementById("sender-bar");
+    if (senderBar) senderBar.hidden = !sourcing || (isSectionDisabled("sourcingOutbound") && isSectionDisabled("sourcingConversion"));
+    if (!sourcing) {
+      for (const key of ["sourcingOutbound", "sourcingConversion", "sourcingPipeline"]) {
+        const el = document.getElementById(`cards-${key}`);
+        if (el) el.innerHTML = emptyStateHtml(hasError, "Still reading sourcing sequences and applications for the first time.");
+      }
+      return;
+    }
+
+    const selected = selectedSenders(sourcing);
+    const senderNames = new Map(sourcing.senders.map((s) => [s.email, s.name]));
+    const senderName = (email) => senderNames.get(email) || email || "Unknown sender";
+    const filtering = activeSelection().ids.size > 0;
+    const enrollments = filterByEntity(sourcing.enrollments || []);
+    const enrolledBySender = countBy(enrollments, (x) => x.senderEmail);
+    // Unlinked enrollments have no role, so the shared filter can't place them.
+    if (!filtering) for (const u of sourcing.unlinked) enrolledBySender.set(u.senderEmail, (enrolledBySender.get(u.senderEmail) || 0) + u.count);
+
+    const chips = document.getElementById("sender-chips");
+    if (chips) {
+      chips.innerHTML = sourcing.senders
+        .map((s) => {
+          const on = selected.has(s.email);
+          return `<button type="button" class="signal-chip${on ? " is-active" : ""}" data-sender="${escapeHtml(s.email)}" aria-pressed="${on}">${escapeHtml(s.name)} ${enrolledBySender.get(s.email) || 0}</button>`;
+        })
+        .join("");
+    }
+
+    if (!isSectionDisabled("sourcingOutbound")) renderSourcingOutbound(sourcing, enrollments, selected, senderName, filtering, hasError);
+    if (!isSectionDisabled("sourcingConversion")) renderSourcingConversion(sourcing, enrollments, selected, senderName, hasError);
+    if (!isSectionDisabled("sourcingPipeline")) renderSourcingPipeline(sourcing, hasError);
+  }
+
+  function renderSourcingOutbound(sourcing, enrollments, selected, senderName, filtering, hasError) {
+    const container = document.getElementById("cards-sourcingOutbound");
+    const sub = document.getElementById("sourcingOutbound-sub");
+    const footnote = document.getElementById("sourcingOutbound-footnote");
+    if (!container) return;
+    if (sub) sub.textContent = `Sourcing sequence enrollments started in the last ${sourcing.days} days, by role, sender and template.`;
+
+    const rows = [];
+    for (const role of sourcing.roles) {
+      const own = enrollments.filter((x) => x.jobId === role.jobId);
+      if (filtering && !own.length && !filterByEntity(sourcing.pipeline || []).some((g) => g.jobId === role.jobId)) continue;
+      const mine = own.filter((x) => selected.has(x.senderEmail));
+      const others = own.filter((x) => !selected.has(x.senderEmail));
+      const groups = new Map();
+      for (const x of mine) {
+        const key = `${x.senderEmail}\u0000${x.template}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(x);
+      }
+      const sorted = [...groups.values()].sort((a, b) => b.length - a.length);
+      if (!sorted.length) {
+        rows.push(`<tr><td class="sourcing-role">${escapeHtml(role.jobTitle)}</td><td colspan="99" class="muted">None from the selected senders.</td></tr>`);
+      }
+      sorted.forEach((items, i) => {
+        const byStatus = countBy(items, (x) => x.status);
+        rows.push(`
+          <tr>
+            <td class="sourcing-role">${i === 0 ? escapeHtml(role.jobTitle) : ""}</td>
+            <td>${escapeHtml(senderName(items[0].senderEmail))}</td>
+            <td>${escapeHtml(items[0].template)}</td>
+            <td class="lb-count">${items.length}</td>
+            ${SEQUENCE_STATUSES.map((s) => `<td class="lb-count">${byStatus.get(s) || 0}</td>`).join("")}
+          </tr>`);
+      });
+      if (others.length) {
+        const templates = [...new Set(others.map((x) => x.template))].map(escapeHtml).join(", ");
+        rows.push(othersLine(others, senderName, templates));
+      }
+    }
+
+    if (!rows.length) {
+      container.innerHTML = emptyStateHtml(hasError, `No enrollments on these roles in the last ${sourcing.days} days.`);
+    } else {
+      container.innerHTML = `
+        <div class="action-queue-wrap">
+          <table class="action-queue-table sourcing-table">
+            <thead><tr><th>Role</th><th>Sent by</th><th>Template</th><th>Enrolled</th>${SEQUENCE_STATUSES.map((s) => `<th>${s}</th>`).join("")}</tr></thead>
+            <tbody>${rows.join("")}</tbody>
+          </table>
+        </div>`;
+    }
+
+    renderSourcingReplies(sourcing.replies);
+
+    if (footnote) {
+      const byAshby = enrollments.filter((x) => x.linkedBy === "ashby").length;
+      const byUs = enrollments.filter((x) => x.linkedBy === "match").length;
+      const notes = [
+        "Sent by is the mailbox the sequence sends from.",
+        `Linked to a role: ${byAshby} by Ashby, ${byUs} by our match on candidate (their application for that role created nearest the enrollment).`,
+      ];
+      const unlinkedTotal = sourcing.unlinked.reduce((n, u) => n + u.count, 0);
+      if (unlinkedTotal) {
+        const list = sourcing.unlinked
+          .map((u) => `${senderName(u.senderEmail)} · ${u.template} ${u.count}${u.otherJob ? " (another job)" : ""}`)
+          .join("; ");
+        notes.push(`${unlinkedTotal} not linked to these roles${filtering ? ", so the filter can't place them" : ""}: ${list}.`);
+      }
+      footnote.textContent = notes.join(" ");
+    }
+  }
+
+  // Ashby's own reply figure, from the saved report. It has no sender or
+  // role, so it is one all-roles line that ignores "Sent by" and the filter,
+  // and says so. A report Ashby wouldn't return shows Ashby's reason, never 0.
+  function renderSourcingReplies(replies) {
+    const el = document.getElementById("sourcingOutbound-replies");
+    if (!el) return;
+    el.hidden = !replies;
+    if (!replies) return;
+    if (replies.error) {
+      el.innerHTML = `<span class="calc-tag">Ashby's figure</span> Replies: Ashby's reply report couldn't be read (${escapeHtml(replies.error)}).`;
+      return;
+    }
+    const weeks = (replies.weeks || []).map((w) => `${escapeHtml(w.week)}: ${w.replied} of ${w.total}`).join(" · ");
+    el.innerHTML =
+      `<span class="calc-tag">Ashby's figure</span> <strong>Replies: ${replies.replied} of ${replies.total}</strong> sequences sent (${pct(replies.replied, replies.total)}), all roles. ` +
+      `<span class="muted">Ashby's own count, from its report "${escapeHtml(replies.title)}". It has no sender or role, so it isn't split and doesn't follow "Sent by" or the filter.` +
+      `${weeks ? ` By week: ${weeks}.` : ""}</span>`;
+  }
+
+  function renderSourcingConversion(sourcing, enrollments, selected, senderName, hasError) {
+    const container = document.getElementById("cards-sourcingConversion");
+    const footnote = document.getElementById("sourcingConversion-footnote");
+    if (!container) return;
+    const known = (x) => x.furthestOrder !== null;
+    const reached = (items, order) => items.filter((x) => known(x) && x.furthestOrder >= order).length;
+
+    const rows = [];
+    for (const role of sourcing.roles) {
+      const own = enrollments.filter((x) => x.jobId === role.jobId);
+      if (!own.length) continue;
+      const mine = own.filter((x) => selected.has(x.senderEmail));
+      const others = own.filter((x) => !selected.has(x.senderEmail));
+      if (!role.screen) {
+        rows.push(`<tr><td class="sourcing-role">${escapeHtml(role.jobTitle)}</td><td colspan="99" class="muted">This role's interview plan has no interview stage to count.</td></tr>`);
+        continue;
+      }
+      const later = role.later.map((s) => `${escapeHtml(s.title)} ${reached(mine, s.order)}`).join(" · ");
+      const screened = reached(mine, role.screen.order);
+      rows.push(`
+        <tr>
+          <td class="sourcing-role">${escapeHtml(role.jobTitle)}</td>
+          <td class="lb-count">${mine.length}</td>
+          <td class="lb-count">${screened} <span class="muted">${pct(screened, mine.length)}</span></td>
+          <td class="muted">${escapeHtml(role.screen.title)}</td>
+          <td>${later || "—"}</td>
+        </tr>`);
+      if (others.length) {
+        rows.push(othersLine(others, senderName, `${others.length} enrolled, ${reached(others, role.screen.order)} reached ${escapeHtml(role.screen.title)}`));
+      }
+    }
+
+    container.innerHTML = rows.length
+      ? `
+        <div class="action-queue-wrap">
+          <table class="action-queue-table sourcing-table">
+            <thead><tr><th>Role</th><th>Enrolled</th><th>Reached screen</th><th>Screen stage</th><th>Went further</th></tr></thead>
+            <tbody>${rows.join("")}</tbody>
+          </table>
+        </div>`
+      : emptyStateHtml(hasError, `No enrollments on these roles in the last ${sourcing.days} days, so nothing to follow through.`);
+
+    if (footnote) {
+      const notes = [
+        "Calculated by us from Ashby's stage history; Ashby has no figure for this.",
+        "An enrollment counts at a stage if its application entered that stage, or a later one, after the enrollment started, so someone screened and then archived still counts.",
+        "Lead stages aren't steps: everyone enrolled becomes a Lead automatically, and Replied is skipped in practice.",
+      ];
+      const linkedByUs = enrollments.filter((x) => x.linkedBy === "match").length;
+      if (linkedByUs) notes.push(`${linkedByUs} of these enrollments are linked to their application by our match on candidate, not by Ashby.`);
+      if (sourcing.historyPending) notes.push(`Stage history is still being read for ${sourcing.historyPending}, so these counts may rise.`);
+      footnote.textContent = notes.join(" ");
+    }
+  }
+
+  function renderSourcingPipeline(sourcing, hasError) {
+    const container = document.getElementById("cards-sourcingPipeline");
+    if (!container) return;
+    const filtering = activeSelection().ids.size > 0;
+    const pipeline = filterByEntity(sourcing.pipeline || []);
+    const screens = filterByEntity(sourcing.screens || []);
+    const blocks = [];
+    for (const role of sourcing.roles) {
+      const groups = pipeline.filter((g) => g.jobId === role.jobId);
+      if (filtering && !groups.length && !screens.some((s) => s.jobId === role.jobId)) continue;
+      const byStage = new Map();
+      for (const g of groups) byStage.set(g.stageId, (byStage.get(g.stageId) || 0) + g.count);
+      const known = new Set(role.pipelineStages.map((s) => s.id));
+      const offPlan = groups.filter((g) => !known.has(g.stageId)).reduce((n, g) => n + g.count, 0);
+      const cells = role.pipelineStages
+        .map((s) => `<div class="pipeline-cell"><span class="pipeline-count">${byStage.get(s.id) || 0}</span><span class="pipeline-stage">${escapeHtml(s.title)}</span></div>`)
+        .join("");
+      const sc = screens.filter((s) => s.jobId === role.jobId);
+      const sum = (week, done) => sc.filter((s) => s.week === week && (done === undefined || s.done === done)).reduce((n, s) => n + s.count, 0);
+      const screenTitle = role.screen ? escapeHtml(role.screen.title) : "Initial screen";
+      const screenLine = role.screen
+        ? `${screenTitle} this week: ${sum("this")} (${sum("this", true)} done, ${sum("this", false)} booked) · last week: ${sum("last")}`
+        : "No interview stage in this role's plan, so no screens to count.";
+      blocks.push(`
+        <div class="pipeline-role">
+          <h3 class="pipeline-role-title">${escapeHtml(role.jobTitle)}</h3>
+          <div class="pipeline-cells">${cells}</div>
+          <p class="column-sub">${screenLine}${offPlan ? ` · ${offPlan} on an older interview plan` : ""}</p>
+        </div>`);
+    }
+    container.innerHTML = blocks.length ? blocks.join("") : emptyStateHtml(hasError, "None of these roles matches the filter.");
+  }
+
   // startDate is a plain "YYYY-MM-DD" date, no time/timezone component —
   // parsed as UTC calendar-date parts (not `new Date(str)`, which the
   // browser would interpret in local time and could shift the displayed
@@ -1819,6 +2091,9 @@
       // Not run through filterByEntity: an interviewer isn't tied to one
       // department/job/recruiter/coordinator (same as Interviewer Info).
       renderFeedbackLeaderboard(data.feedbackLeaderboard, sectionHasError(data, "feedbackLeaderboard"));
+    }
+    if (["sourcingOutbound", "sourcingConversion", "sourcingPipeline"].some((key) => !isSectionDisabled(key))) {
+      renderSourcing(data);
     }
     for (const col of offerColumns) {
       if (isSectionDisabled(col.key)) continue;
@@ -2416,7 +2691,7 @@
     if (!bar) return;
     const open = [...document.querySelectorAll(".tab-panel")].find((p) => !p.hidden);
     const loadSection = open && open.id === "tab-interviewers" && open.querySelector('[data-key="interviewerLoad"]');
-    bar.hidden = !(open && (open.id === "tab-dashboard" || loadSection));
+    bar.hidden = !(open && (open.id === "tab-dashboard" || open.id === "tab-sourcing" || loadSection));
     // Interviewer Info with Weekly limits or Training selected: nothing there
     // follows the filter, so the bar is out of use, but keeps its space so
     // switching sections doesn't shift the page.

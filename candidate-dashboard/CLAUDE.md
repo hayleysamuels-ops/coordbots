@@ -179,6 +179,20 @@ is normally still in Application Review and any status).
   hues (DESIGN.md § Stage shades). `interviewStageCache.js` holds each stage's
   group; no split until every stage in the 90 days is known. On phones the bar
   sits under the row instead of being hidden; keep it.
+- Sourcing tab (`src/sourcing.js` pure rules, `listSourcing` in `ashby.js`,
+  its own SECTION_GROUPS entry; 30 November 2026): on only where
+  `SOURCING_JOBS` is set (Pace), opt-in unlike every other section —
+  config.js adds its three keys to `disabledSections` otherwise. Outbound
+  (sequence enrollments) and Pipeline (applications) are different
+  populations: keep them separate blocks, never one funnel. Sender =
+  `stages[].from`, not `creditedToUser` and not the template name. Our
+  candidate match is labelled as ours; conversion is "Calculated by us",
+  from stage history after the enrollment, never current status. Lead
+  stages (incl. "Replied") are not steps and not a reply count; replies
+  come only from the saved Ashby report (`SOURCING_REPLY_REPORT_ID`), shown
+  as Ashby's all-roles figure, never split or filtered. The shared
+  filter shows on this tab and narrows inside the job list; "Sent by" is
+  tab-local and doesn't touch Pipeline. README § Sourcing tab.
 - `src/reminder-route.js`, `src/reminder-history.js` — the Remind button on
   Feedback Overdue rows, only where `REMINDER_BOT_URL` and `REMINDER_BOT_SECRET`
   are set (Pace). The dashboard never sends a Slack message itself: it asks the

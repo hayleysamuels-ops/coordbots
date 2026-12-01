@@ -400,6 +400,23 @@ async function main() {
     verdict(false, "Feedback leaderboard (applicationFeedback.list readable org-wide by date)");
   }
 
+  // --- Sourcing tab (opt-in: SOURCING_JOBS) ---
+  // Structural: sequence.list needs the key's sourcing read permission, and
+  // the sender comes from each enrollment's stages[].from. The tab's job
+  // list (SOURCING_JOBS) is per-client configuration, chosen with the client.
+  section("Sourcing tab (only if SOURCING_JOBS will be set)");
+  try {
+    const page = await ashbyPost("sequence.list", { limit: 100 });
+    const rows = page.results || [];
+    const withSender = rows.filter((e) => (e.stages || []).some((s) => s && s.from && s.from.email)).length;
+    const withApp = rows.filter((e) => e.applicationId).length;
+    console.log(`  ${rows.length} enrollment(s) on the first page${page.moreDataAvailable ? " (more pages)" : ""}; ${withSender} with a sender, ${withApp} carrying an applicationId.`);
+    verdict(rows.length > 0 && withSender === rows.length, "Sourcing tab outbound (sequence.list readable, every enrollment has a sender)");
+  } catch (err) {
+    console.log(`  ✗ sequence.list failed (the key may lack sourcing read): ${err.message}`);
+    verdict(false, "Sourcing tab outbound (sequence.list readable, every enrollment has a sender)");
+  }
+
   // --- Recently Sourced / source classification ---
   section("Recently Sourced (source classification)");
   let recentApps = [];

@@ -23,6 +23,7 @@ A small dashboard for a recruiting coordinator: at a glance, which candidates
 | **Offers Not Yet Sent** | The offer has been created but never reached the candidate — usually still working through this org's internal approval chain, if it uses one. **No field on the Offer object marks a "sent" event** (checked the full `offer.info` schema: Offer, OfferVersion, `versions[]`, `formDefinition` — no `sentAt`/`extendedAt`/`deliveredAt` anywhere), so this is inferred entirely from `offerStatus`. Confirmed no other `offerStatus` value can leak in here: `WaitingOnCandidateResponse`/`CandidateAccepted`/`CandidateRejected` all mean the candidate has been sent something; `OfferCancelled` is ambiguous but isn't included in this bucket at all. Kept separate from Offers Awaiting Acceptance per product decision: an offer a candidate has never seen isn't something they could be "awaiting acceptance" on. | Ashby `offer.list` — `offerStatus` one of `WaitingOnApprovalStart`/`WaitingOnOfferApproval`/`WaitingOnApprovalDefinition`. |
 | **Offers Signed** | Offers the candidate has accepted (Ashby's `CandidateAccepted` — the closest real signal to "signed"; there's no separate e-signature timestamp exposed) within `OFFERS_SIGNED_LOOKBACK_DAYS` (default 7) of `decidedAt`. | Ashby `offer.list` — `offerStatus: "CandidateAccepted"` + `decidedAt`. |
 | **Feedback Leaderboard** (Feedback Leaderboard tab) | The ten interviewers with the highest share of their completed interviews in the last `FEEDBACK_LEADERBOARD_DAYS` (default 90) where their scorecard is in, among people with at least `FEEDBACK_LEADERBOARD_MIN_INTERVIEWS` (default 8) completed. Top ten only; see § Feedback leaderboard. | `interviewSchedule.list` (the existing every-schedule sync, now kept for the window) + `applicationFeedback.list` org-wide by date, then by sync token + `user.list` (who has left). |
+| **Outbound / Outbound to screen / Pipeline** (Sourcing tab; only where `SOURCING_JOBS` is set: Pace) | Sourcing sequence enrollments on the tab's roles by role, sender and template with Ashby's own status split; our enrollment → first interview stage → later stages conversion (labelled "Calculated by us"); and, as a separate population, the roles' Active and Lead applications by current stage with initial screens this week and last. See § Sourcing tab. | `sequence.list` + `sequenceTemplate.list` + `application.list` per job + `interviewStage.list` per plan (all at most every 30 minutes), `application.info` per enrolled application for stage history (cached), the existing schedule sync, `user.list`. |
 
 Every candidate appears in **at most one** of Feedback Overdue, Needs
 Scheduling, Availability Submitted and Onsite Interviews Today — never
@@ -320,6 +321,9 @@ below) instead of each having their own section:
 | `offersAwaitingAcceptance` | Offers Awaiting Acceptance |
 | `offersSigned` | Offers Signed |
 | `feedbackLeaderboard` | Feedback Leaderboard (its own tab) |
+| `sourcingOutbound` | Outbound (Sourcing tab). The three Sourcing keys are off unless `SOURCING_JOBS` is set; with all three disabled nothing is read. |
+| `sourcingConversion` | Outbound to screen (Sourcing tab) |
+| `sourcingPipeline` | Pipeline (Sourcing tab) |
 
 `config.js`'s `SECTION_KEYS` array is the single source of truth for this
 list — keep it, this table, and each section's `data-key` in sync if a
@@ -482,6 +486,64 @@ their feedback in; the person who clicked submit may not even be on the
 panel. `submittedByUser` is used only when a scorecard carries no credit.
 This is intentional. Don't "fix" it to match on the submitter.
 
+## Sourcing tab
+
+Pace only (`SOURCING_JOBS`), agreed 30 November 2026. Rules in
+`src/sourcing.js` (pure, tested in `test/sourcing.test.js`).
+
+- **Two populations, never one funnel.** Outbound is Ashby sourcing
+  sequence enrollments (`sequence.list`): people reached out to, most of
+  whom never apply. Pipeline is applications on the same roles however they
+  arrived. They're separate blocks; "Sent by" applies to the outbound two
+  only. All three follow the shared filter, which narrows inside the
+  `SOURCING_JOBS` list.
+- **Who sent it** is the enrollment's own `stages[].from`, the mailbox the
+  sequence sends from. It's the only person field Ashby gives a sequence:
+  templates have no owner, and a template named after a person is a
+  convention, not data. Where the application's credit disagrees (Pace: one
+  sender's 12 enrollments credited to another person), the sender wins.
+  Don't switch to `creditedToUser`.
+- **Linking an enrollment to a role:** Ashby's `applicationId` when present,
+  otherwise our match: the candidate's application on one of the tab's jobs
+  created nearest the enrollment. At Pace (30 November) 101 linked by
+  Ashby, 97 by our match, every matched application created after its
+  enrollment, and the template names agreed with the job in every case.
+  The page says how many are ours. Neither = listed as not linked, by
+  sender and template, never dropped (Pace: 52 from one MTS template with
+  no application on the plain MTS job).
+- **Conversion is ours, and says so** ("Calculated by us"): enrolled → the
+  plan's first stage of type `Active` (Pace: Intro Screen) → each later
+  Active/Offer/Hired stage. An enrollment counts at a stage if its
+  application entered that stage or a later one after the enrollment
+  started, from stage history (`application.info`'s `applicationHistory`),
+  never current status, so screened-then-archived still counts. Lead stages
+  aren't steps: every enrollment becomes a Lead automatically, and
+  "Replied" is skipped in practice (all three Agent PM screens bypassed
+  it), so it is **not a reply count**.
+- **Replies are Ashby's own figure, all roles, never split.** Ashby's API
+  has no reply field on a sequence; a saved Ashby report does
+  (`SOURCING_REPLY_REPORT_ID`, read with `report.synchronous`). Pace's has
+  Week as its only dimension (no sequence, template, sender or role), so
+  the Outbound block shows it as one line, labelled "Ashby's figure", that
+  ignores "Sent by" and the filter, with the weekly split. On 30 November
+  2026 it read 14 replies of 251 sequences sent; its 251 matched
+  `sequence.list` exactly, and its 14 against the 3 people ever moved to
+  Replied is why that stage isn't used. A report Ashby won't return shows
+  Ashby's reason on the page, never 0.
+- **Initial screens** are schedules at each role's screen stage, this week
+  and last (`DISPLAY_TIMEZONE`, Monday first), done vs booked. Booked
+  interviews, not stage moves.
+- **Reads:** sequences, templates, the jobs' applications and their plans'
+  stages at most every 30 minutes, one page at a time (Pace: about 30
+  calls); stage history one `application.info` per enrolled application,
+  cached on the volume and re-read when `application.list`'s `updatedAt`
+  changes, at most 100 per refresh.
+- **The 4–20 November window is real (confirmed 30 November 2026).** Every
+  enrollment `sequence.list` returned at Pace started between 4 and 20
+  November 2026. Checked against Ashby's own sequence view: this month's
+  outreach there matches, so the API isn't showing a partial picture, and
+  a default sender's zero is real for this window.
+
 ## Feedback leaderboard
 
 Rules agreed on 2026-11-17 (`src/feedback-leaderboard.js`, a pure function,
@@ -619,6 +681,10 @@ Fill in `.env`:
 | `NO_FEEDBACK_INTERVIEWS` | no | Interview names nobody owes feedback on, comma-separated (see § Who owes feedback). Default none. |
 | `FEEDBACK_LEADERBOARD_DAYS` | no | Default `90`. The leaderboard's rolling window. Also how long the every-schedule sync keeps schedules (window + 2 days). |
 | `FEEDBACK_LEADERBOARD_MIN_INTERVIEWS` | no | Default `8`. Completed interviews needed to appear on the leaderboard at all. |
+| `SOURCING_JOBS` | no | Ashby job ids (comma-separated) the Sourcing tab covers. Unset (every client but Pace): no tab, no sequence reads. Pace's three job ids live only in its Railway settings, not here. Needs the key's sourcing read permission. |
+| `SOURCING_DEFAULT_SENDERS` | no | Sending mailboxes (emails) the Sourcing tab's "Sent by" starts on; listed even at zero. Set in Railway only. |
+| `SOURCING_DAYS` | no | Default `90`. How far back an enrollment's start counts. |
+| `SOURCING_REPLY_REPORT_ID` | no | The id (from its URL) of a saved Ashby report of sequences sent by reply received. Read with `report.synchronous` (needs the key's reports read permission); shown as one all-roles reply line. Set in Railway only. Unset: no reply line. |
 | `INTERVIEWER_LIMIT_BUFFER` | no | Default `1`. An interviewer is flagged once remaining weekly capacity drops to this many slots or fewer. |
 | `SOURCED_LOOKBACK_DAYS` | no | Default `3`. Recently Sourced shows referral/agency applications created within this many days. |
 | `AVAILABILITY_SUBMITTED_ALERT_HOURS` | no | Default `24`. Color-coding threshold only — every submitted-and-unbooked candidate is shown regardless of age. |
