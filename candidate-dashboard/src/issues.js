@@ -233,7 +233,11 @@ function describeCounts(group) {
     .map((key) => {
       const value = snapshot[key];
       if (value && !Array.isArray(value) && Array.isArray(value.top)) return `${key}=${value.top.length} shown of ${value.qualifying} qualifying`;
-      if (value && !Array.isArray(value) && Array.isArray(value.enrollments)) return `${key}=${value.enrollments.length} linked enrollments, ${value.unlinked.reduce((n, u) => n + u.count, 0)} unlinked, ${value.historyPending} awaiting stage history`;
+      if (value && !Array.isArray(value) && value.funnel) {
+        const f = value.funnel;
+        const roles = f.roles.map((r) => `${r.role} ${r.counts.reached}/${r.counts.screen}`).join(", ");
+        return `${key}=${f.totals.reached} reached out, ${f.totals.screen} first screens (${roles || "no roles"}), ${f.historyPending} awaiting stage history`;
+      }
       if (value && !Array.isArray(value) && Array.isArray(value.rows)) return `${key}=${value.rows.length} interviewers, ${value.rows.filter((r) => r.week.done + r.week.booked === 0).length} with none this week`;
       return `${key}=${(value || []).length}`;
     })
