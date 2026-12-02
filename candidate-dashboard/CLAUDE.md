@@ -180,22 +180,22 @@ is normally still in Application Review and any status).
   group; no split until every stage in the 90 days is known. On phones the bar
   sits under the row instead of being hidden; keep it.
 - Sourcing tab (`src/sourcing.js` pure rules, `listSourcing` in `ashby.js`,
-  its own SECTION_GROUPS entry; 30 November 2026): on only where
+  its own SECTION_GROUPS entry; rebuilt 1 December 2026): on only where
   `SOURCING_JOBS` is set (Pace), opt-in unlike every other section —
-  config.js adds its three keys to `disabledSections` otherwise. Outbound
-  (sequence enrollments) and Pipeline (applications) are different
-  populations: keep them separate blocks, never one funnel. Sender =
-  `stages[].from`, not `creditedToUser` and not the template name. Our
-  candidate match is labelled as ours; conversion is "Calculated by us",
-  from stage history after the enrollment, never current status. Lead
-  stages (incl. "Replied") are not steps and not a reply count; replies
-  come only from the saved Ashby report (`SOURCING_REPLY_REPORT_ID`), shown
-  as Ashby's all-roles figure, never split or filtered. The shared
-  filter shows on this tab and narrows inside the job list; "Sent by" is
-  tab-local and doesn't touch Pipeline, which sits above it. Outbound is one
-  collapsible section per role whose CLOSED header carries the headline
-  numbers; keep them there (comparing roles mustn't need opening them).
-  README § Sourcing tab.
+  config.js adds its keys to `disabledSections` otherwise. One funnel table
+  (Reached out → Replied → First screen → Offer → Hired, rates between,
+  overall at the end, totals at the bottom; a role row opens to its
+  sequences), then outreach by week. No per-number explanatory labels:
+  one line of method under the table, on purpose. The ROLE comes from the
+  sequence (`SOURCING_SEQUENCE_ROLES`), never the application's job (Pace's
+  Agent PM enrollees all hold an MTS application). A stage counts on ANY of
+  the candidate's applications on the tab's jobs, entered after the
+  sequence started, by stage type. Replies come only from the saved Ashby
+  report: a total until it's grouped by sequence, never split by us (the
+  API has no per-sequence figures at all). Sender = `stages[].from`. The
+  shared filter is hidden on this tab. Pipeline (applications however they
+  arrived) is a different population and sits on the DASHBOARD tab,
+  following the filter. README § Sourcing tab.
 - `src/statusRecheck.js` (1 December 2026): archived candidates never appear
   on the Action queue. Rows about to be shown in Feedback Overdue / Needs
   Scheduling / Availability Submitted / Rescheduled / Ready to schedule get

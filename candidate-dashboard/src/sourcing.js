@@ -4,41 +4,33 @@
 // is directly testable (test/sourcing.test.js). ashby.js's listSourcing()
 // reads the inputs and calls these.
 //
-// Agreed 30 November 2026 (Pace first):
-// - Two populations, never one funnel. OUTBOUND is sourcing sequence
-//   enrollments (sequence.list): people Pace reached out to, most of whom
-//   never apply. PIPELINE is applications on the tab's roles, however they
-//   arrived. The page keeps them as separate blocks.
-// - The tab covers a per-client list of jobs (SOURCING_JOBS). The shared
-//   department/job/recruiter/coordinator filter narrows inside that list.
-// - Who sent it: the enrollment's own `stages[].from` (the mailbox the
-//   sequence sends from). It's the only person field Ashby gives a sequence:
-//   templates have no owner, and a template named after a person is a
-//   convention, not data. Where the application's credit disagrees (Pace:
-//   one sender's 12 enrollments credited to another person), the sender
-//   wins: it's the outreach field.
-// - Linking an enrollment to a role: Ashby's own `applicationId` when it has
-//   one. Otherwise OUR match: the candidate's application on one of the
-//   tab's jobs created nearest the enrollment (Pace, 30 November: 97 of 251
-//   linked this way, every one created after its enrollment, and the
-//   template names agreed with the job in every case). The page says how
-//   many are ours. Enrollments with neither stay unlinked and are listed by
-//   sender and template, never dropped.
-// - Conversion is calculated by us, never presented as Ashby's figure:
-//   enrolled → the first interview stage (the plan's first stage of type
-//   Active; Pace: Intro Screen) → each later stage. An enrollment has
-//   reached a stage if its application entered that stage, or any later
-//   interview stage, after the enrollment started. From stage history, not
-//   current status, so someone screened then archived still counts.
-//   Lead stages (New Lead, Reached Out, Replied) are not steps: every
-//   enrollment becomes a Lead automatically, and Replied is skipped in
-//   practice (all three Agent PM screens bypassed it).
+// Rebuilt 1 December 2026 (Pace; Hayley and Catherine's call): one funnel
+// table, a row per role, Reached out → Replied → First screen → Offer →
+// Hired, pass-through rates between, overall conversion at the end, and a
+// role opens to its sequences. Outreach activity (in flight, sent per week)
+// sits below it. Pipeline (applications however they arrived) is a
+// different population and lives on the Dashboard tab.
+//
+// - The unit is the sequence enrollment, and a sequence's ROLE is set in
+//   config (SOURCING_SEQUENCE_ROLES), never taken from an application:
+//   Pace's 82 Agent PM enrollees all also have an MTS application, so a
+//   job-based rule puts people in the wrong role.
+// - A stage counts when ANY of the candidate's applications on the tab's
+//   jobs entered it after the enrollment started, from stage history (so
+//   screened-then-archived still counts). Stage TYPES, not titles: first
+//   screen = any Active-type stage, offer = Offer or Hired, hired = Hired.
+//   Lead stages (incl. "Replied") are not steps. Checked 1 December 2026
+//   against Ashby's own Sequences page: this count matched its conversion
+//   rate on all three sequences shown (Greg MTS 1 of 49 = 2%, Luis Sourcing
+//   MTS 2 of 64 = 3%, AE Sourcing 0 of 56).
+// - Replied is Ashby's figure, from the saved report
+//   (SOURCING_REPLY_REPORT_ID). Its API has no reply field anywhere on a
+//   sequence. Per sequence only once the report is grouped by sequence;
+//   until then the total alone, never split by us.
+// - Sender: the enrollment's own `stages[].from` (the sending mailbox). The
+//   API has no "Created by" on a template.
 
 const DAY = 24 * 60 * 60 * 1000;
-
-// Stage types that are steps past the screen. Archived is an exit, not a
-// step; Lead and PreInterviewScreen come before it.
-const PROGRESS_TYPES = new Set(["Active", "Offer", "Hired"]);
 
 // The mailbox an enrollment sends from: the first stage with a `from`.
 function senderOf(enrollment) {
@@ -49,37 +41,16 @@ function senderOf(enrollment) {
   return { email: "", name: "Unknown sender" };
 }
 
-// Links each enrollment started in the window to an application on the
-// tab's jobs. `apps` are application.list results for those jobs only.
-// Returns [{ enrollment, sender, app|null, linkedBy: "ashby"|"match"|null,
-// otherJob: bool }].
-function linkEnrollments({ enrollments, apps, now, days }) {
-  const since = now - days * DAY;
-  const byId = new Map(apps.map((a) => [a.id, a]));
-  const byCandidate = new Map();
-  for (const a of apps) {
-    const id = a.candidate && a.candidate.id;
-    if (!id) continue;
-    if (!byCandidate.has(id)) byCandidate.set(id, []);
-    byCandidate.get(id).push(a);
-  }
+// SOURCING_SEQUENCE_ROLES: "Role=templateId,templateId;Role=templateId".
+// Order is the table's order. Returns [{ role, templateIds }].
+function parseSequenceRoles(text) {
   const out = [];
-  for (const e of enrollments) {
-    const started = Date.parse(e.createdAt);
-    if (!(started >= since)) continue;
-    const sender = senderOf(e);
-    if (e.applicationId) {
-      const app = byId.get(e.applicationId) || null;
-      out.push({ enrollment: e, sender, app, linkedBy: app ? "ashby" : null, otherJob: !app });
-      continue;
-    }
-    const candidates = byCandidate.get(e.candidateId) || [];
-    let best = null;
-    for (const a of candidates) {
-      const gap = Math.abs(Date.parse(a.createdAt) - started);
-      if (!best || gap < best.gap) best = { app: a, gap };
-    }
-    out.push({ enrollment: e, sender, app: best ? best.app : null, linkedBy: best ? "match" : null, otherJob: false });
+  for (const part of String(text || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    const role = part.slice(0, i).trim();
+    const templateIds = part.slice(i + 1).split(",").map((s) => s.trim()).filter(Boolean);
+    if (role && templateIds.length) out.push({ role, templateIds });
   }
   return out;
 }
@@ -106,8 +77,6 @@ function describeRoles({ jobIds, apps, stagesByPlan }) {
       planId,
       stages,
       screen: screen ? { id: screen.id, title: screen.title, order: screen.order } : null,
-      // The steps after the screen, for the conversion block.
-      later: screen ? stages.filter((s) => s.order > screen.order && PROGRESS_TYPES.has(s.type)).map((s) => ({ id: s.id, title: s.title, order: s.order })) : [],
       // Where people sit, for the pipeline block: every stage but the exits
       // (the block counts Active and Lead applications only).
       pipelineStages: stages.filter((s) => s.type !== "Archived" && s.type !== "Hired").map((s) => ({ id: s.id, title: s.title, type: s.type })),
@@ -115,77 +84,147 @@ function describeRoles({ jobIds, apps, stagesByPlan }) {
   });
 }
 
-// The furthest interview stage (by plan order, Active/Offer/Hired types
-// only) the application entered after `since`, or -1 for none. Stages are
-// matched by id, then by title (a history entry from an older plan).
-function furthestOrderAfter(history, since, role) {
-  const byId = new Map(role.stages.map((s) => [s.id, s]));
-  const byTitle = new Map(role.stages.map((s) => [s.title.toLowerCase(), s]));
-  let furthest = -1;
-  for (const h of history || []) {
-    if (!(Date.parse(h.enteredStageAt) >= since)) continue;
-    const stage = byId.get(h.stageId) || byTitle.get(String(h.title || "").trim().toLowerCase());
-    if (!stage || !PROGRESS_TYPES.has(stage.type)) continue;
-    if (stage.order > furthest) furthest = stage.order;
+// Where a stage's type is looked up: by id across every plan, then by
+// title (a history entry from an older plan). A title that means two
+// different types in two plans is left unknown rather than guessed.
+function stageTypes(stagesByPlan) {
+  const byId = new Map();
+  const byTitle = new Map();
+  for (const stages of stagesByPlan.values()) {
+    for (const s of stages) {
+      byId.set(s.id, s.type);
+      const t = String(s.title || "").trim().toLowerCase();
+      if (!byTitle.has(t)) byTitle.set(t, s.type);
+      else if (byTitle.get(t) !== s.type) byTitle.set(t, null);
+    }
   }
-  return furthest;
+  return (h) => byId.get(h.stageId) || byTitle.get(String(h.title || "").trim().toLowerCase()) || null;
 }
 
-function buildSourcing({ jobIds, enrollments, templates, apps, histories, stagesByPlan, schedules, roleOf, defaultSenders, now, days, weekKey, replies = null }) {
+
+function emptyCounts() {
+  return { reached: 0, replied: null, screen: 0, offer: 0, hired: 0 };
+}
+
+function addCounts(into, c) {
+  into.reached += c.reached;
+  into.screen += c.screen;
+  into.offer += c.offer;
+  into.hired += c.hired;
+}
+
+// The funnel: roles (config order, then "Other sequences" for any template
+// with enrollments that isn't mapped), each with its sequences.
+function buildFunnel({ enrollments, templates, sequenceRoles, apps, histories, stagesByPlan, now, days, weekKey, replies = null, sequenceUrl = "" }) {
+  const since = now - days * DAY;
+  const typeOf = stageTypes(stagesByPlan);
+  const appsByCandidate = new Map();
+  for (const a of apps) {
+    const id = a.candidate && a.candidate.id;
+    if (!id) continue;
+    if (!appsByCandidate.has(id)) appsByCandidate.set(id, []);
+    appsByCandidate.get(id).push(a);
+  }
+  const roleOfTemplate = new Map();
+  for (const r of sequenceRoles) for (const id of r.templateIds) roleOfTemplate.set(id, r.role);
+  const repliesBySeq = replies && !replies.error ? replies.bySequence || null : null;
+
+  const sequences = new Map();
+  const screenedByWeek = new Map();
+  let historyPending = 0;
+  let first = Infinity, last = -Infinity;
+  for (const e of enrollments) {
+    const started = Date.parse(e.createdAt);
+    if (!(started >= since && started <= now)) continue;
+    if (started < first) first = started;
+    if (started > last) last = started;
+    const id = e.sequenceTemplateId || "";
+    let q = sequences.get(id);
+    if (!q) {
+      const title = String(templates.get(id) || "").trim() || "Untitled sequence";
+      q = { templateId: id, title, role: roleOfTemplate.get(id) || null, senders: new Map(), counts: emptyCounts(), historyPending: 0 };
+      sequences.set(id, q);
+    }
+    const sender = senderOf(e);
+    const sd = q.senders.get(sender.email) || { ...sender, count: 0 };
+    sd.count += 1;
+    q.senders.set(sender.email, sd);
+    q.counts.reached += 1;
+
+    let screen = false, offer = false, hired = false, pending = false;
+    for (const a of appsByCandidate.get(e.candidateId) || []) {
+      const history = histories.get(a.id);
+      if (!history) { pending = true; continue; }
+      for (const h of history) {
+        if (!(Date.parse(h.enteredStageAt) >= started)) continue;
+        const type = typeOf(h);
+        if (type === "Active") screen = true;
+        else if (type === "Offer") screen = offer = true;
+        else if (type === "Hired") screen = offer = hired = true;
+      }
+    }
+    if (screen) {
+      q.counts.screen += 1;
+      const wk = weekKey(started);
+      screenedByWeek.set(wk, (screenedByWeek.get(wk) || 0) + 1);
+    }
+    if (offer) q.counts.offer += 1;
+    if (hired) q.counts.hired += 1;
+    if (pending) { q.historyPending += 1; historyPending += 1; }
+  }
+
+  const seqList = [...sequences.values()].map((q) => {
+    const r = repliesBySeq ? repliesBySeq[q.title.toLowerCase()] : undefined;
+    // Grouped report: a sequence with no row there had no replies counted.
+    q.counts.replied = repliesBySeq ? (r ? r.replied : 0) : null;
+    return {
+      templateId: q.templateId,
+      title: q.title,
+      role: q.role,
+      url: sequenceUrl && q.templateId ? sequenceUrl.replace("{id}", encodeURIComponent(q.templateId)) : null,
+      senders: [...q.senders.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      counts: q.counts,
+      historyPending: q.historyPending,
+    };
+  });
+
+  const roleNames = sequenceRoles.map((r) => r.role);
+  if (seqList.some((q) => !q.role)) roleNames.push(null);
+  const roles = roleNames.map((role) => {
+    const own = seqList.filter((q) => q.role === role).sort((a, b) => b.counts.reached - a.counts.reached || a.title.localeCompare(b.title));
+    const counts = emptyCounts();
+    for (const q of own) addCounts(counts, q.counts);
+    counts.replied = repliesBySeq ? own.reduce((n, q) => n + q.counts.replied, 0) : null;
+    return { role: role || "Other sequences", mapped: Boolean(role), sequences: own, counts };
+  });
+
+  const totals = emptyCounts();
+  for (const r of roles) addCounts(totals, r.counts);
+  if (repliesBySeq) totals.replied = roles.reduce((n, r) => n + r.counts.replied, 0);
+  else if (replies && !replies.error) totals.replied = replies.replied;
+
+  return {
+    roles,
+    totals,
+    // Ashby's replies per sequence (report grouped by sequence) or only as
+    // the total; null where there's no readable report.
+    repliesBy: repliesBySeq ? "sequence" : replies && !replies.error ? "total" : null,
+    repliesError: replies && replies.error ? replies.error : null,
+    firstStartedAt: Number.isFinite(first) ? new Date(first).toISOString() : null,
+    lastStartedAt: Number.isFinite(last) ? new Date(last).toISOString() : null,
+    historyPending,
+    screenedByWeek,
+  };
+}
+
+function buildSourcing({ jobIds, enrollments, templates, sequenceRoles, apps, histories, stagesByPlan, schedules, roleOf, now, days, weekKey, replies = null, sequenceUrl = "" }) {
   const roles = describeRoles({ jobIds, apps, stagesByPlan });
   const roleByJob = new Map(roles.map((r) => [r.jobId, r]));
-  const templateTitle = (id) => (templates.get(id) || "").trim() || "Untitled template";
-
-  const linked = linkEnrollments({ enrollments, apps, now, days });
-  const records = [];
-  const unlinked = new Map();
-  const senders = new Map();
-  let historyPending = 0;
-  let reachedScreen = 0;
-  // By the week the enrollment STARTED (cohort), for the health chart.
-  const screenedByWeek = new Map();
-  const pendingByWeek = new Map();
-  const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
-  for (const l of linked) {
-    const s = senders.get(l.sender.email) || { email: l.sender.email, name: l.sender.name, count: 0 };
-    s.count += 1;
-    senders.set(l.sender.email, s);
-    const template = templateTitle(l.enrollment.sequenceTemplateId);
-    if (!l.app) {
-      const key = `${l.sender.email}\u0000${template}\u0000${l.otherJob ? 1 : 0}`;
-      const u = unlinked.get(key) || { senderEmail: l.sender.email, senderName: l.sender.name, template, otherJob: l.otherJob, count: 0 };
-      u.count += 1;
-      unlinked.set(key, u);
-      continue;
-    }
-    const role = roleByJob.get(l.app.job && l.app.job.id);
-    const history = histories.get(l.app.id);
-    const cohortWeek = weekKey(Date.parse(l.enrollment.createdAt));
-    if (!history) { historyPending += 1; bump(pendingByWeek, cohortWeek); }
-    const furthestOrder = history && role ? furthestOrderAfter(history, Date.parse(l.enrollment.createdAt), role) : null;
-    if (furthestOrder !== null && role.screen && furthestOrder >= role.screen.order) { reachedScreen += 1; bump(screenedByWeek, cohortWeek); }
-    records.push({
-      ...roleOf(l.app),
-      senderEmail: l.sender.email,
-      template,
-      status: l.enrollment.status || "Unknown",
-      startedAt: l.enrollment.createdAt,
-      linkedBy: l.linkedBy,
-      // null while this application's stage history hasn't been read yet.
-      furthestOrder,
-    });
-  }
-
-  // Default senders always listed, at zero if they sent nothing.
-  const senderList = [...senders.values()];
-  for (const d of defaultSenders) {
-    if (!senders.has(d.email)) senderList.push({ email: d.email, name: d.name, count: 0 });
-  }
-  const isDefault = new Set(defaultSenders.map((d) => d.email));
-  senderList.sort((a, b) => Number(isDefault.has(b.email)) - Number(isDefault.has(a.email)) || b.count - a.count || a.name.localeCompare(b.name));
+  const funnel = buildFunnel({ enrollments, templates, sequenceRoles, apps, histories, stagesByPlan, now, days, weekKey, replies, sequenceUrl });
+  const { screenedByWeek, ...funnelOut } = funnel;
 
   // Pipeline: Active and Lead applications by current stage. A different
-  // population from the enrollments above (most applicants were never
+  // population from the funnel's enrollments (most applicants were never
   // sequenced, most of the sequenced never applied).
   const pipelineGroups = new Map();
   for (const a of apps) {
@@ -228,20 +267,15 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
 
   return {
     days,
-    roles: roles.map(({ jobId, jobTitle, screen, later, pipelineStages }) => ({ jobId, jobTitle, screen, later, pipelineStages })),
-    senders: senderList.map((s) => ({ ...s, isDefault: isDefault.has(s.email) })),
-    enrollments: records,
-    unlinked: [...unlinked.values()].sort((a, b) => b.count - a.count),
-    historyPending,
+    funnel: funnelOut,
+    // Pipeline (Dashboard tab): applications on these jobs by current stage,
+    // and initial screens this week and last. Follows the shared filter.
+    pipelineRoles: roles.map(({ jobId, jobTitle, screen, pipelineStages }) => ({ jobId, jobTitle, screen, pipelineStages })),
     pipeline: [...pipelineGroups.values()],
     screens: [...screenGroups.values()],
-    // Ashby's own reply figure (summarizeReplyReport), or { error }, or null
-    // where no report is configured. Passed through untouched: it has no
-    // sender or role, so nothing here can split it.
+    // Ashby's reply report (summarizeReplyReport), or { error }, or null.
     replies,
-    // The health strip at the top of Outbound: every sequence, every sender,
-    // never filtered. See outboundHealth().
-    health: outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal: linked.length, reachedScreen, historyPending, screenedByWeek, pendingByWeek }),
+    health: outboundHealth({ enrollments, replies, now, days, weekKey, screenedByWeek }),
   };
 }
 
@@ -253,46 +287,18 @@ function buildSourcing({ jobIds, enrollments, templates, apps, histories, stages
 // was going out.
 const CLOSED_STATUSES = new Set(["Completed", "Cancelled"]);
 
-// A week's replies "may still come in" until the week ended this long ago.
-// Ashby's report files a reply under the week the sequence was SENT, and
-// Pace's templates run up to four emails three weekdays apart (about nine
-// days), with replies after that.
-const SETTLING_DAYS = 14;
-
-// The same for reaching a screen, counted under the week the sequence
-// started. Pace, 1 December 2026: the six who reached Intro Screen did so
-// 3.3 to 20.3 days after their sequence started (median 8.3). Six people
-// can't set a firm rule; revisit once there are more.
-const SCREEN_SETTLING_DAYS = 21;
-
-// Below this many weeks with sends whose screens have settled, the chart
-// says there's too little history to read a trend. Counts only either way.
+// Below this many weeks with sends, the chart says there's too little
+// history to read a trend. Counts only either way.
 const MIN_TREND_WEEKS = 6;
 
-// The health strip, agreed 1 December 2026. Always every sequence in Ashby
-// and every sender: the reply figure can't be filtered, and a strip where
-// some numbers follow the filter and others don't gets misread. The detail
-// below it follows the filters.
-// - In flight: how many sequences are running, and when the newest one
-//   started. Ashby records no send time per email (a step has only
-//   id/type/from/sendAfter), so the date is the last START, never "last
-//   email sent". No staleness threshold: the date carries it.
-// - Sent: sequences started in the last 7 days against the 7 before
-//   (rolling, so Monday morning isn't always near zero).
-// - Reached a screen: ours, over every enrollment in the window. Replies
-//   can't be joined to people (the report is counts by week), so this is
-//   per enrollment, never "replies that reached a screen".
-// - Weeks: sequences started per week (DISPLAY_TIMEZONE, Monday first),
-//   from the first week with a send in the window up to this week, empty
-//   weeks included: a run of zeros at the end is the point. Replies come
-//   from Ashby's report, matched to our weeks by its week label.
-// - Reached a screen per week (agreed 1 December 2026): by COHORT, the week
-//   the sequence started, never the week the screen happened. Ashby files
-//   replies under the week sent, so all three series count the same people.
-//   Counts only, no weekly rates: at Pace a week holds one to three. A
-//   "reached Intro Screen" is the lead's activation: none of Pace's
-//   enrolled applications stopped in Application Review on the way.
-function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal, reachedScreen, historyPending, screenedByWeek = new Map(), pendingByWeek = new Map() }) {
+// Outreach activity, below the funnel (1 December 2026). Every sequence and
+// every sender. In flight: how many are running and when the newest
+// STARTED (Ashby records no send time per email). Sent: last 7 days against
+// the 7 before, rolling. Weeks: by the week each sequence started (Monday
+// first, DISPLAY_TIMEZONE), first send to this week, empty weeks kept: sent
+// (ours), replied (Ashby's report, filed under the week sent) and first
+// screen (the funnel's count, by the same cohort). Counts only.
+function outboundHealth({ enrollments, replies, now, days, weekKey, screenedByWeek = new Map() }) {
   let running = 0, lastStarted = -Infinity, sent7 = 0, sentPrior7 = 0;
   const since = now - days * DAY;
   const sentByWeek = new Map();
@@ -336,18 +342,14 @@ function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal,
   if (first) {
     for (let wk = first, guard = 0; wk <= thisWeek && guard < 60; guard += 1) {
       const a = ashbyByWeek.get(wk) || null;
-      const weekEnd = Date.parse(wk) + 7 * DAY;
       weeks.push({
         week: wk,
         sent: sentByWeek.get(wk) || 0,
         // null where the report has no row for this week (or no report).
         replied: a ? a.replied : null,
         ashbyTotal: a ? a.total : null,
-        settling: now - weekEnd < SETTLING_DAYS * DAY,
         // Cohort: of this week's sends, how many have reached a screen since.
         screened: screenedByWeek.get(wk) || 0,
-        screenSettling: now - weekEnd < SCREEN_SETTLING_DAYS * DAY,
-        historyPending: pendingByWeek.get(wk) || 0,
       });
       wk = weekKey(Date.parse(wk) + 7 * DAY + 36 * 60 * 60 * 1000);
     }
@@ -359,14 +361,8 @@ function outboundHealth({ enrollments, replies, now, days, weekKey, windowTotal,
     lastStartedAt: Number.isFinite(lastStarted) ? new Date(lastStarted).toISOString() : null,
     sent7,
     sentPrior7,
-    windowTotal,
-    reachedScreen,
-    historyPending,
     weeks,
     unplacedReplyWeeks,
-    settlingDays: SETTLING_DAYS,
-    screenSettlingDays: SCREEN_SETTLING_DAYS,
-    settledWeeks: weeks.filter((w) => w.sent > 0 && !w.screenSettling).length,
     weeksWithSends: weeks.filter((w) => w.sent > 0).length,
     minTrendWeeks: MIN_TREND_WEEKS,
   };
@@ -387,17 +383,29 @@ function summarizeReplyReport(reportData) {
   const columns = (reportData && reportData.columnNames) || [];
   const find = (re) => columns.findIndex((c) => re.test(String(c)));
   const replyCol = find(/repl/i), countCol = find(/count/i), weekCol = find(/week/i);
+  // A sequence (template) column, once someone adds that grouping in Ashby.
+  // Not the reply column: Pace's is titled "Sequence's Has Received Reply?".
+  const seqCol = columns.findIndex((c, i) => i !== replyCol && /sequence|template/i.test(String(c)) && !/repl/i.test(String(c)));
   if (replyCol < 0 || countCol < 0) throw new Error(`reply report has no reply and count columns (columns: ${columns.join(", ") || "none"})`);
   let rows = (reportData.data || []).filter(Array.isArray);
   if (rows.length && JSON.stringify(rows[0]) === JSON.stringify(columns)) rows = rows.slice(1);
   const isReplied = (v) => /^(replied|yes|true)$/i.test(String(v).trim());
   const weeks = new Map();
+  const sequences = new Map();
   let replied = 0, total = 0;
   for (const row of rows) {
     const n = Number(row[countCol]);
     if (!Number.isFinite(n)) continue;
     total += n;
     if (isReplied(row[replyCol])) replied += n;
+    if (seqCol >= 0) {
+      const title = String(row[seqCol] == null ? "" : row[seqCol]).trim();
+      const key = title.toLowerCase();
+      const q = sequences.get(key) || { title, replied: 0, total: 0 };
+      q.total += n;
+      if (isReplied(row[replyCol])) q.replied += n;
+      sequences.set(key, q);
+    }
     if (weekCol >= 0) {
       const w = weeks.get(row[weekCol]) || { week: String(row[weekCol]), replied: 0, total: 0 };
       w.total += n;
@@ -411,7 +419,10 @@ function summarizeReplyReport(reportData) {
     replied,
     total,
     weeks: [...weeks.values()].filter((w) => w.total > 0).sort((a, b) => a.week.localeCompare(b.week)),
+    // Per sequence title (lowercased key), or null when the report has no
+    // sequence grouping: then replies exist only as the total.
+    bySequence: seqCol >= 0 ? Object.fromEntries(sequences) : null,
   };
 }
 
-module.exports = { buildSourcing, outboundHealth, linkEnrollments, describeRoles, furthestOrderAfter, senderOf, summarizeReplyReport };
+module.exports = { buildSourcing, buildFunnel, outboundHealth, describeRoles, senderOf, parseSequenceRoles, summarizeReplyReport };

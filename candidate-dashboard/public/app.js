@@ -159,9 +159,9 @@
       items.push(...((data || {})[key] || []));
     }
     if (!isSectionDisabled("interviewerLoad") && data && data.interviewerLoad) items.push(...(data.interviewerLoad.roles || []));
-    // The Sourcing tab's roles (only where SOURCING_JOBS is set): the same
-    // four fields, so its jobs can be picked even with nobody flagged.
-    if (data && data.sourcing) items.push(...(data.sourcing.pipeline || []), ...(data.sourcing.enrollments || []));
+    // Pipeline's roles (only where SOURCING_JOBS is set): the same four
+    // fields, so its jobs can be picked even with nobody flagged.
+    if (data && data.sourcing) items.push(...(data.sourcing.pipeline || []));
     return items;
   }
 
@@ -1468,73 +1468,39 @@
   }
 
   // ---- Sourcing tab (src/sourcing.js holds the rules) ----
-  // "Sent by": which sending mailboxes the outbound sections show first.
-  // Starts on SOURCING_DEFAULT_SENDERS; everyone else is still counted, on a
-  // muted "from others" line under each role, so a role whose outreach is
-  // all someone else's reads as theirs, not as empty. Remembered per browser.
-  let senderSelection = null;
-  const SENDER_STORAGE_KEY = "sourcingSenders";
+  // One funnel table: a row per role (Reached out → Replied → First screen
+  // → Offer → Hired, pass-through between, overall at the end), opening to
+  // its sequences; totals at the bottom. Then outreach by week. Pipeline is
+  // on the Dashboard tab. None of it follows the shared filter, which is
+  // hidden on this tab: a sequence isn't tied to one job or recruiter.
 
-  function selectedSenders(sourcing) {
-    if (!senderSelection) {
+  // Which roles are open, remembered per browser. Closed by default.
+  let openFunnelRoles = null;
+  const OPEN_FUNNEL_STORAGE_KEY = "sourcingFunnelOpen";
+
+  function loadOpenFunnelRoles() {
+    if (!openFunnelRoles) {
       let saved = null;
-      try { saved = JSON.parse(localStorage.getItem(SENDER_STORAGE_KEY) || "null"); } catch (_) { /* private window */ }
-      senderSelection = new Set(Array.isArray(saved) ? saved : sourcing.senders.filter((s) => s.isDefault).map((s) => s.email));
+      try { saved = JSON.parse(localStorage.getItem(OPEN_FUNNEL_STORAGE_KEY) || "null"); } catch (_) { /* private window */ }
+      openFunnelRoles = new Set(Array.isArray(saved) ? saved : []);
     }
-    return senderSelection;
+    return openFunnelRoles;
   }
 
-  function toggleSender(email) {
-    if (senderSelection.has(email)) senderSelection.delete(email);
-    else senderSelection.add(email);
-    try { localStorage.setItem(SENDER_STORAGE_KEY, JSON.stringify([...senderSelection])); } catch (_) { /* not remembered */ }
-    if (lastData) renderSourcing(lastData);
-  }
-
-  document.getElementById("sender-chips")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-sender]");
-    if (btn) toggleSender(btn.dataset.sender);
+  document.getElementById("cards-sourcingOutbound")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-funnel-toggle]");
+    if (!btn) return;
+    const role = btn.dataset.funnelToggle;
+    const open = loadOpenFunnelRoles();
+    const opening = !open.has(role);
+    if (opening) open.add(role);
+    else open.delete(role);
+    try { localStorage.setItem(OPEN_FUNNEL_STORAGE_KEY, JSON.stringify([...open])); } catch (_) { /* not remembered */ }
+    btn.setAttribute("aria-expanded", opening ? "true" : "false");
+    btn.closest("tbody").querySelectorAll("tr[data-funnel-parent]").forEach((row) => {
+      if (row.dataset.funnelParent === role) row.hidden = !opening;
+    });
   });
-
-  const SEQUENCE_STATUSES = ["Running", "Paused", "Completed", "Cancelled", "Unsubscribed"];
-
-  function countBy(items, keyOf) {
-    const m = new Map();
-    for (const x of items) m.set(keyOf(x), (m.get(keyOf(x)) || 0) + 1);
-    return m;
-  }
-
-  function pct(n, d) {
-    return d ? `${Math.round((n / d) * 100)}%` : "—";
-  }
-
-  // Which role sections are open, remembered per browser (closed by default:
-  // the closed header carries the headline numbers). Each role on its own.
-  let openRoles = null;
-  const OPEN_ROLES_STORAGE_KEY = "sourcingOpenRoles";
-
-  function loadOpenRoles() {
-    if (!openRoles) {
-      let saved = null;
-      try { saved = JSON.parse(localStorage.getItem(OPEN_ROLES_STORAGE_KEY) || "null"); } catch (_) { /* private window */ }
-      openRoles = new Set(Array.isArray(saved) ? saved : []);
-    }
-    return openRoles;
-  }
-
-  // "toggle" doesn't bubble, so listen in the capture phase on the container.
-  document.getElementById("cards-sourcingOutbound")?.addEventListener(
-    "toggle",
-    (e) => {
-      const details = e.target;
-      if (!details.matches || !details.matches("details[data-role]")) return;
-      const open = loadOpenRoles();
-      if (details.open) open.add(details.dataset.role);
-      else open.delete(details.dataset.role);
-      try { localStorage.setItem(OPEN_ROLES_STORAGE_KEY, JSON.stringify([...open])); } catch (_) { /* not remembered */ }
-    },
-    true
-  );
 
   function renderSourcing(data) {
     const sourcing = data.sourcing;
@@ -1548,156 +1514,104 @@
         const el = document.getElementById(`cards-${key}`);
         if (el) el.innerHTML = emptyStateHtml(hasError, "Still reading sourcing sequences and applications for the first time.");
       }
-      const bar = document.getElementById("sender-bar");
-      if (bar) bar.hidden = true;
+      const activity = document.getElementById("sourcingOutbound-activity");
+      if (activity) activity.hidden = true;
       return;
     }
     if (!isSectionDisabled("sourcingPipeline")) renderSourcingPipeline(sourcing, hasError);
-    if (!isSectionDisabled("sourcingOutbound")) renderSourcingOutbound(sourcing, hasError);
-  }
-
-  function renderSourcingOutbound(sourcing, hasError) {
-    const container = document.getElementById("cards-sourcingOutbound");
-    const sub = document.getElementById("sourcingOutbound-sub");
-    const footnote = document.getElementById("sourcingOutbound-footnote");
-    const bar = document.getElementById("sender-bar");
-    if (!container) return;
-    if (sub) sub.textContent = `Sourcing sequence enrollments, last ${sourcing.days} days.`;
-    if (bar) bar.hidden = false;
-
-    const selected = selectedSenders(sourcing);
-    const senderNames = new Map(sourcing.senders.map((s) => [s.email, s.name]));
-    const senderName = (email) => senderNames.get(email) || email || "Unknown sender";
-    const filtering = activeSelection().ids.size > 0;
-    const enrollments = filterByEntity(sourcing.enrollments || []);
-    const conversionOn = !isSectionDisabled("sourcingConversion");
-
-    // Sent by: counts follow the shared filter. Unlinked enrollments have no
-    // role, so the filter can't place them; they count only when it's off.
-    const enrolledBySender = countBy(enrollments, (x) => x.senderEmail);
-    if (!filtering) for (const u of sourcing.unlinked) enrolledBySender.set(u.senderEmail, (enrolledBySender.get(u.senderEmail) || 0) + u.count);
-    const chips = document.getElementById("sender-chips");
-    if (chips) {
-      chips.innerHTML = sourcing.senders
-        .map((s) => {
-          const on = selected.has(s.email);
-          return `<button type="button" class="signal-chip${on ? " is-active" : ""}" data-sender="${escapeHtml(s.email)}" aria-pressed="${on}">${escapeHtml(s.name)} ${enrolledBySender.get(s.email) || 0}</button>`;
-        })
-        .join("");
-    }
-
-    renderOutboundHealth(sourcing.health, sourcing.replies);
-
-    const known = (x) => x.furthestOrder !== null;
-    const reached = (items, order) => items.filter((x) => known(x) && x.furthestOrder >= order).length;
-    const othersNames = (items) => [...countBy(items, (x) => x.senderEmail)].sort((a, b) => b[1] - a[1]).map(([email]) => escapeHtml(senderName(email))).join(", ");
-    const open = loadOpenRoles();
-
-    const blocks = [];
-    for (const role of sourcing.roles) {
-      const own = enrollments.filter((x) => x.jobId === role.jobId);
-      if (filtering && !own.length && !filterByEntity(sourcing.pipeline || []).some((g) => g.jobId === role.jobId)) continue;
-      const mine = own.filter((x) => selected.has(x.senderEmail));
-      const others = own.filter((x) => !selected.has(x.senderEmail));
-      const screenTitle = role.screen ? escapeHtml(role.screen.title) : "";
-      const screened = role.screen ? reached(mine, role.screen.order) : 0;
-      const pending = mine.filter((x) => !known(x)).length;
-
-      // The closed header: enough to compare roles without opening any.
-      const headline = [`${mine.length} enrolled`];
-      if (conversionOn && role.screen && mine.length) {
-        headline.push(`${screened} reached ${screenTitle} (${pct(screened, mine.length)})${pending ? " · history still loading" : ""}`);
-      }
-      if (others.length) headline.push(`${others.length} from others: ${othersNames(others)}`);
-
-      // Inside: templates and statuses, then the conversion.
-      const groups = new Map();
-      for (const x of mine) {
-        const key = `${x.senderEmail}\u0000${x.template}`;
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(x);
-      }
-      const rows = [...groups.values()]
-        .sort((a, b) => b.length - a.length)
-        .map((items) => {
-          const byStatus = countBy(items, (x) => x.status);
-          return `
-            <tr>
-              <td>${escapeHtml(senderName(items[0].senderEmail))}</td>
-              <td>${escapeHtml(items[0].template)}</td>
-              <td class="lb-count">${items.length}</td>
-              ${SEQUENCE_STATUSES.map((s) => `<td class="lb-count">${byStatus.get(s) || 0}</td>`).join("")}
-            </tr>`;
-        })
-        .join("");
-      const table = rows
-        ? `<div class="action-queue-wrap"><table class="action-queue-table sourcing-table">
-             <thead><tr><th>Sent by</th><th>Template</th><th>Enrolled</th>${SEQUENCE_STATUSES.map((s) => `<th>${s}</th>`).join("")}</tr></thead>
-             <tbody>${rows}</tbody></table></div>`
-        : `<p class="column-sub">None from the selected senders.</p>`;
-
-      let toScreen = "";
-      if (conversionOn) {
-        const steps = role.screen
-          ? `Enrolled ${mine.length} → ${screenTitle} ${screened} (${pct(screened, mine.length)})` +
-            (role.later.length ? ` → ${role.later.map((s) => `${escapeHtml(s.title)} ${reached(mine, s.order)}`).join(" · ")}` : "")
-          : "This role's interview plan has no interview stage to count.";
-        toScreen = `<p class="sourcing-to-screen"><span class="sourcing-label">To screen</span> <span class="calc-tag">Calculated by us</span><br>${steps}</p>`;
-      }
-
-      let fromOthers = "From others: —";
-      if (others.length) {
-        const bySender = [...countBy(others, (x) => x.senderEmail)].sort((a, b) => b[1] - a[1]).map(([email, n]) => `${escapeHtml(senderName(email))} ${n}`).join(" · ");
-        const templates = [...new Set(others.map((x) => x.template))].map(escapeHtml).join(", ");
-        const theirScreens = conversionOn && role.screen ? ` — ${reached(others, role.screen.order)} reached ${screenTitle}` : "";
-        fromOthers = `From others: ${bySender} (${templates})${theirScreens}`;
-      }
-
-      blocks.push(`
-        <details class="sourcing-role-block" data-role="${escapeHtml(role.jobId)}"${open.has(role.jobId) ? " open" : ""}>
-          <summary>
-            <span class="sourcing-role-name">${escapeHtml(role.jobTitle)}</span>
-            <span class="sourcing-role-headline">${headline.join(" · ")}</span>
-          </summary>
-          <div class="sourcing-role-body">
-            ${table}
-            ${toScreen}
-            <p class="column-sub sourcing-others-line">${fromOthers}</p>
-          </div>
-        </details>`);
-    }
-    container.innerHTML = blocks.length
-      ? blocks.join("")
-      : emptyStateHtml(hasError, `No enrollments on these roles in the last ${sourcing.days} days.`);
-
-    if (footnote) {
-      const notes = [];
-      if (conversionOn) {
-        notes.push(
-          "Reached-screen figures are calculated by us from stage history; Ashby has no figure for this. An enrollment counts at a stage if its application entered that stage, or a later one, after the enrollment started, so someone screened and then archived still counts. Lead stages aren't steps: everyone enrolled becomes a Lead automatically, and Replied is skipped in practice."
-        );
-        if (sourcing.historyPending) notes.push(`Stage history is still being read for ${sourcing.historyPending}, so these may rise.`);
-      }
-      notes.push("Sent by is the mailbox the sequence sends from.");
-      const byAshby = enrollments.filter((x) => x.linkedBy === "ashby").length;
-      const byUs = enrollments.filter((x) => x.linkedBy === "match").length;
-      notes.push(`Linked: ${byAshby} by Ashby, ${byUs} by our match on candidate (their application for that role created nearest the enrollment).`);
-      const unlinkedTotal = sourcing.unlinked.reduce((n, u) => n + u.count, 0);
-      if (unlinkedTotal) {
-        const list = sourcing.unlinked.map((u) => `${senderName(u.senderEmail)} · ${u.template} ${u.count}${u.otherJob ? " (another job)" : ""}`).join("; ");
-        notes.push(`${unlinkedTotal} not linked to these roles${filtering ? ", so the filter can't place them" : ""}: ${list}.`);
-      }
-      footnote.textContent = notes.join(" ");
+    if (!isSectionDisabled("sourcingOutbound")) {
+      renderSourcingFunnel(sourcing, hasError);
+      renderOutreachActivity(sourcing.health, sourcing.replies);
     }
   }
 
-  // The health strip at the top of Outbound (src/sourcing.js
-  // outboundHealth). Every sequence and every sender, never filtered: the
-  // reply figure can't be, and a strip where some numbers follow the filter
-  // and others don't gets misread. Greys only (stage shades), no targets:
-  // trend and counts, no judgement.
-  function pct1(n, d) {
+  // Whole percent between stages (the pacing model's style); one decimal
+  // overall, where the numbers are small. "—" with nothing to divide by.
+  function passThrough(n, d) {
+    return n === null || d === null || !d ? "—" : `${Math.round((n / d) * 100)}%`;
+  }
+
+  function overallRate(n, d) {
     return d ? `${((n / d) * 100).toFixed(1)}%` : "—";
+  }
+
+  // Replied is a column only when Ashby's report is grouped by sequence, so
+  // every row has a number. Replied is Ashby's count and First screen ours,
+  // with no link between the people, so there is never a rate between them.
+  function funnelCells(c, withReplied) {
+    const count = (n) => `<td class="fn-count">${n === null ? "—" : n}</td>`;
+    const rate = (n, d) => `<td class="fn-rate">${passThrough(n, d)}</td>`;
+    return (
+      count(c.reached) +
+      (withReplied ? rate(c.replied, c.reached) + count(c.replied) + `<td class="fn-rate"></td>` : rate(c.screen, c.reached)) +
+      count(c.screen) + rate(c.offer, c.screen) +
+      count(c.offer) + rate(c.hired, c.offer) +
+      count(c.hired) +
+      `<td class="fn-overall">${overallRate(c.hired, c.reached)}</td>`
+    );
+  }
+
+  function senderText(senders) {
+    if (senders.length === 1) return senders[0].name;
+    return senders.map((s) => `${s.name} ${s.count}`).join(" · ");
+  }
+
+  function renderSourcingFunnel(sourcing, hasError) {
+    const container = document.getElementById("cards-sourcingOutbound");
+    if (!container) return;
+    const funnel = sourcing.funnel;
+    if (!funnel || !funnel.roles.length) {
+      container.innerHTML = emptyStateHtml(hasError, `No sequences started in the last ${sourcing.days} days.`);
+      return;
+    }
+    const withReplied = funnel.repliesBy === "sequence";
+    const open = loadOpenFunnelRoles();
+    const rows = funnel.roles
+      .map((r) => {
+        const isOpen = open.has(r.role);
+        const seqRows = r.sequences
+          .map((q) => {
+            const name = q.url
+              ? `<a href="${escapeHtml(q.url)}" target="_blank" rel="noopener">${escapeHtml(q.title)}</a>`
+              : escapeHtml(q.title);
+            return `
+              <tr class="fn-seq" data-funnel-parent="${escapeHtml(r.role)}"${isOpen ? "" : " hidden"}>
+                <th scope="row" class="fn-name"><span class="fn-seq-title">${name}</span><span class="fn-sender">${escapeHtml(senderText(q.senders))}</span></th>
+                ${funnelCells(q.counts, withReplied)}
+              </tr>`;
+          })
+          .join("");
+        return `
+          <tr class="fn-role">
+            <th scope="row" class="fn-name">
+              <button type="button" class="fn-toggle" data-funnel-toggle="${escapeHtml(r.role)}" aria-expanded="${isOpen}">${escapeHtml(r.role)}</button>
+            </th>
+            ${funnelCells(r.counts, withReplied)}
+          </tr>${seqRows}`;
+      })
+      .join("");
+    container.innerHTML = `
+      <div class="fn-wrap">
+        <table class="fn-table">
+          <thead>
+            <tr>
+              <th scope="col" class="fn-name"></th>
+              <th scope="col">Reached out</th>
+              ${withReplied
+                ? `<th scope="col" class="fn-rate" aria-label="Reached out to replied"></th><th scope="col">Replied</th><th scope="col" class="fn-rate"></th>`
+                : `<th scope="col" class="fn-rate" aria-label="Reached out to first screen"></th>`}
+              <th scope="col">First screen</th><th scope="col" class="fn-rate" aria-label="First screen to offer"></th>
+              <th scope="col">Offer</th><th scope="col" class="fn-rate" aria-label="Offer to hired"></th>
+              <th scope="col">Hired</th>
+              <th scope="col" class="fn-overall">Overall</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+          <tfoot>
+            <tr class="fn-total"><th scope="row" class="fn-name">Total</th>${funnelCells(funnel.totals, withReplied)}</tr>
+          </tfoot>
+        </table>
+      </div>`;
   }
 
   function dayKeyIn(ms) {
@@ -1714,17 +1628,16 @@
     return n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
   }
 
-  function renderOutboundHealth(health, replies) {
-    const el = document.getElementById("sourcingOutbound-health");
+  // Below the funnel: whether outreach is happening at all. Every sequence
+  // and sender. Counts only, greys only, no targets.
+  function renderOutreachActivity(health, replies) {
+    const el = document.getElementById("sourcingOutbound-activity");
     if (!el) return;
     el.hidden = !health;
     if (!health) return;
-
-    // In flight. Ashby records no send time per email, so the date is when
-    // the newest sequence STARTED. No staleness rule: the date carries it.
     let status;
     if (!health.lastStartedAt) {
-      status = `<strong>No sequences</strong> in Ashby in this window`;
+      status = "<strong>No sequences</strong> in this window";
     } else {
       const ms = Date.parse(health.lastStartedAt);
       const ago = daysAgoText(ms);
@@ -1733,113 +1646,67 @@
         ? `<strong>${health.running} running</strong> · last started ${when}`
         : `<strong>Nothing in flight</strong> · last sequence started ${when}`;
     }
-
-    const stat = (label, tag, value, meta) => `
-      <div class="oh-stat">
-        <span class="oh-stat-label">${label}${tag ? ` <span class="calc-tag">${tag}</span>` : ""}</span>
-        <span class="oh-stat-value">${value}</span>
-        ${meta ? `<span class="oh-stat-meta">${meta}</span>` : ""}
-      </div>`;
-    const stats = [stat("Sent, last 7 days", "", `${health.sent7}`, `previous 7 days: ${health.sentPrior7}`)];
-    if (replies && replies.error) {
-      stats.push(stat("Replied", "Ashby's figure", "—", `Ashby's reply report couldn't be read (${escapeHtml(replies.error)}).`));
-    } else if (replies) {
-      stats.push(stat("Replied", "Ashby's figure", `${replies.replied} of ${replies.total}`, pct1(replies.replied, replies.total)));
+    status += ` · ${health.sent7} sent in the last 7 days, ${health.sentPrior7} the 7 before`;
+    if (replies && !replies.error && Number.isFinite(replies.replied)) {
+      status += ` · ${replies.replied} ${replies.replied === 1 ? "reply" : "replies"}`;
     }
-    stats.push(stat(
-      "Reached a screen", "Calculated by us",
-      `${health.reachedScreen} of ${health.windowTotal}`,
-      pct1(health.reachedScreen, health.windowTotal) + (health.historyPending ? ` · may rise, history still being read for ${health.historyPending}` : "")
-    ));
-
     el.innerHTML = `
-      <div class="oh-head">
-        <span class="oh-eyebrow">Outbound health</span>
-        <span class="oh-scope">All sequences · all senders · ignores the filters</span>
-      </div>
+      <h3 class="oh-title">Outreach by week</h3>
       <p class="oh-status">${status}</p>
-      <div class="oh-stats">${stats.join("")}</div>
       ${outboundWeeksHtml(health, replies)}`;
   }
 
-  // Per week, by the week the sequence STARTED (cohort): sequences started
-  // (ours), Ashby's replies shaded at the base of each bar (one axis:
-  // replies are a subset of sent), and how many of that week's people have
-  // reached a screen since (ours). Counts only, no weekly rates: a week
-  // holds one to three screens at Pace. Empty weeks after the last send
-  // stay on the chart; they're the point.
+  // Per week the sequence started: sent (bar), Ashby's replies shaded at
+  // its base (one axis: replies are a subset of sent), and counts under it.
   function outboundWeeksHtml(health, replies) {
     const weeks = health.weeks || [];
     if (!weeks.length) return "";
     const withReplies = !!(replies && !replies.error && weeks.some((w) => w.replied !== null));
     const max = Math.max(1, ...weeks.map((w) => Math.max(w.sent, w.ashbyTotal || 0)));
-    let anySettling = false;
-    const num = (n, settling) => {
-      if (settling) anySettling = true;
-      return `<span class="oh-week-count${settling ? " is-settling" : ""}">${n}${settling ? "*" : ""}</span>`;
-    };
+    const num = (n) => `<span class="oh-week-count">${n}</span>`;
     const cols = weeks.map((w) => {
       const label = shortDate(Date.parse(w.week) + 12 * 60 * 60 * 1000);
       const sentH = (w.sent / max) * 100;
       const repliedH = w.replied ? (w.replied / max) * 100 : 0;
-      const repliesSettling = w.settling && w.sent > 0 && withReplies;
-      const screenSettling = w.screenSettling && w.sent > 0;
-      const parts = [`Sequences started the week of ${label}: ${w.sent}`];
+      const parts = [`Week of ${label}: ${w.sent} sent`];
       if (w.sent > 0) {
-        if (w.replied !== null) {
-          parts.push(`${w.replied} replied (Ashby)`);
-          if (w.ashbyTotal !== w.sent) parts.push(`Ashby counted ${w.ashbyTotal} sent`);
-        }
-        parts.push(`${w.screened} reached a screen since`);
-        if (repliesSettling) parts.push("replies may still come in");
-        if (screenSettling) parts.push("screens may still come");
-        if (w.historyPending) parts.push(`history still being read for ${w.historyPending}`);
+        if (w.replied !== null) parts.push(`${w.replied} replied`);
+        parts.push(`${w.screened} reached a first screen`);
       }
       const tip = parts.join(" · ");
-      const counts = w.sent > 0
-        ? num(w.sent, false)
-          + (withReplies ? num(w.replied === null ? "—" : w.replied, repliesSettling) : "")
-          + num(w.screened, screenSettling)
-        : `<span class="oh-week-count oh-week-none">none sent</span>`;
+      const counts = num(w.sent) + (withReplies ? num(w.replied === null ? "—" : w.replied) : "") + num(w.screened);
       return `
         <div class="oh-week" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" role="img">
           <div class="oh-bar-track">
             ${w.sent > 0
-              ? `<div class="oh-bar${repliesSettling ? " is-settling" : ""}" style="height:${sentH}%">${repliedH ? `<div class="oh-bar-replied" style="height:${(repliedH / sentH) * 100}%"></div>` : ""}</div>`
+              ? `<div class="oh-bar" style="height:${sentH}%">${repliedH ? `<div class="oh-bar-replied" style="height:${(repliedH / sentH) * 100}%"></div>` : ""}</div>`
               : `<div class="oh-bar-zero"></div>`}
           </div>
           <span class="oh-week-label">${escapeHtml(label)}</span>
           ${counts}
         </div>`;
     });
-    // Row names for the counts under the bars.
     const keys = `
       <div class="oh-week oh-week-keys" aria-hidden="true">
         <div class="oh-bar-track"></div>
         <span class="oh-week-label">&nbsp;</span>
         <span class="oh-week-count">Sent</span>
         ${withReplies ? `<span class="oh-week-count">Replied</span>` : ""}
-        <span class="oh-week-count">Screen</span>
+        <span class="oh-week-count">First screen</span>
       </div>`;
     const legend = withReplies
-      ? `<span class="oh-legend"><span class="oh-key"><span class="oh-swatch oh-swatch-sent"></span>Sent</span><span class="oh-key"><span class="oh-swatch oh-swatch-replied"></span>Replied (Ashby)</span></span>`
+      ? `<span class="oh-legend"><span class="oh-key"><span class="oh-swatch oh-swatch-sent"></span>Sent</span><span class="oh-key"><span class="oh-swatch oh-swatch-replied"></span>Replied</span></span>`
       : "";
-    const notes = [];
-    notes.push(`Each week counts the people sequenced that week.${withReplies ? " Replied is Ashby's figure, which it files under the week sent." : ""} Screen is ours: how many of them have reached Intro Screen since, whenever that was.`);
-    if (anySettling) notes.push(`* Still settling: ${withReplies ? `replies for ${health.settlingDays} days after the week ends, ` : ""}screens for ${health.screenSettlingDays}.`);
-    if (health.weeksWithSends && health.settledWeeks < health.minTrendWeeks) {
-      const n = health.weeksWithSends;
-      notes.push(`${n} week${n === 1 ? "" : "s"} of outreach so far, ${health.settledWeeks} settled: too few to read a trend.`);
-    }
-    if (health.unplacedReplyWeeks) notes.push(`${health.unplacedReplyWeeks} of Ashby's report weeks had a label we couldn't read as a date, so they're in the total but not on the chart.`);
     return `
       <div class="oh-chart">
-        <div class="oh-chart-head"><span class="oh-chart-title">By the week the sequence was sent</span>${legend}</div>
+        ${legend ? `<div class="oh-chart-head">${legend}</div>` : ""}
         <div class="oh-weeks">${keys}${cols.join("")}</div>
-        <p class="column-sub oh-note">${notes.join(" ")}</p>
       </div>`;
   }
 
+  // Pipeline (Dashboard tab): applications on the Sourcing roles by current
+  // stage, however they arrived, and initial screens this week and last.
+  // Follows the shared filter.
   function renderSourcingPipeline(sourcing, hasError) {
     const container = document.getElementById("cards-sourcingPipeline");
     if (!container) return;
@@ -1847,27 +1714,25 @@
     const pipeline = filterByEntity(sourcing.pipeline || []);
     const screens = filterByEntity(sourcing.screens || []);
     const blocks = [];
-    for (const role of sourcing.roles) {
+    for (const role of sourcing.pipelineRoles || []) {
       const groups = pipeline.filter((g) => g.jobId === role.jobId);
       if (filtering && !groups.length && !screens.some((s) => s.jobId === role.jobId)) continue;
       const byStage = new Map();
       for (const g of groups) byStage.set(g.stageId, (byStage.get(g.stageId) || 0) + g.count);
       const known = new Set(role.pipelineStages.map((s) => s.id));
       const offPlan = groups.filter((g) => !known.has(g.stageId)).reduce((n, g) => n + g.count, 0);
-      const cells = role.pipelineStages
-        .map((s) => `<div class="pipeline-cell"><span class="pipeline-count">${byStage.get(s.id) || 0}</span><span class="pipeline-stage">${escapeHtml(s.title)}</span></div>`)
-        .join("");
+      const cell = (n, title) => `<div class="pipeline-cell"><span class="pipeline-count">${n}</span><span class="pipeline-stage">${escapeHtml(title)}</span></div>`;
+      const cells = role.pipelineStages.map((s) => cell(byStage.get(s.id) || 0, s.title)).join("") + (offPlan ? cell(offPlan, "Other stages") : "");
       const sc = screens.filter((s) => s.jobId === role.jobId);
       const sum = (week, done) => sc.filter((s) => s.week === week && (done === undefined || s.done === done)).reduce((n, s) => n + s.count, 0);
-      const screenTitle = role.screen ? escapeHtml(role.screen.title) : "Initial screen";
       const screenLine = role.screen
-        ? `${screenTitle} this week: ${sum("this")} (${sum("this", true)} done, ${sum("this", false)} booked) · last week: ${sum("last")}`
-        : "No interview stage in this role's plan, so no screens to count.";
+        ? `${escapeHtml(role.screen.title)} this week: ${sum("this")} (${sum("this", true)} done, ${sum("this", false)} booked) · last week: ${sum("last")}`
+        : "";
       blocks.push(`
         <div class="pipeline-role">
           <h3 class="pipeline-role-title">${escapeHtml(role.jobTitle)}</h3>
           <div class="pipeline-cells">${cells}</div>
-          <p class="column-sub">${screenLine}${offPlan ? ` · ${offPlan} on an older interview plan` : ""}</p>
+          ${screenLine ? `<p class="column-sub">${screenLine}</p>` : ""}
         </div>`);
     }
     container.innerHTML = blocks.length ? blocks.join("") : emptyStateHtml(hasError, "None of these roles matches the filter.");
@@ -2828,7 +2693,7 @@
     if (!bar) return;
     const open = [...document.querySelectorAll(".tab-panel")].find((p) => !p.hidden);
     const loadSection = open && open.id === "tab-interviewers" && open.querySelector('[data-key="interviewerLoad"]');
-    bar.hidden = !(open && (open.id === "tab-dashboard" || open.id === "tab-sourcing" || loadSection));
+    bar.hidden = !(open && (open.id === "tab-dashboard" || loadSection));
     // Interviewer Info with Weekly limits or Training selected: nothing there
     // follows the filter, so the bar is out of use, but keeps its space so
     // switching sections doesn't shift the page.

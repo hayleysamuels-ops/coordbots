@@ -23,7 +23,7 @@ const STAGE_LOOKUPS_PER_REFRESH = 100;
 const { createFeedbackSync } = require("./feedback-sync");
 const { createSyncStateFile } = require("./syncStateFile");
 const { buildLeaderboard } = require("./feedback-leaderboard");
-const { buildSourcing, linkEnrollments, summarizeReplyReport } = require("./sourcing");
+const { buildSourcing, summarizeReplyReport } = require("./sourcing");
 const { createStatusRecheck, keepActive } = require("./statusRecheck");
 // Current status of every row about to be shown as something to chase, at
 // most every 15 minutes each (statusRecheck.js), so archived candidates
@@ -1206,29 +1206,31 @@ async function sourcingHistories(apps) {
 }
 
 /**
- * The Sourcing tab (rules in sourcing.js): sourcing sequence enrollments by
- * sender and role, our enrollment → screen conversion, and the roles'
- * pipeline by stage with initial screens this week and last. Its own
- * SECTION_GROUPS entry in issues.js, so it never holds up the Dashboard.
+ * The Sourcing tab (rules in sourcing.js): the sequence funnel by role and
+ * sequence, outreach activity per week, and Pipeline (shown on the
+ * Dashboard tab). Its own SECTION_GROUPS entry in issues.js, so it never
+ * holds up the Dashboard's other sections.
  */
 async function listSourcing() {
   const inputs = await readSourcingInputs();
-  const [schedules, users] = await Promise.all([scheduleSync.schedules(), listUsers()]);
+  const schedules = await scheduleSync.schedules();
   const now = Date.now();
-  const linked = linkEnrollments({ enrollments: inputs.enrollments, apps: inputs.apps, now, days: config.sourcingDays });
-  const enrolledApps = [...new Map(linked.filter((l) => l.app).map((l) => [l.app.id, l.app])).values()];
-  const histories = await sourcingHistories(enrolledApps);
-  const userByEmail = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+  // Stage history for every application on the tab's jobs held by someone
+  // sequenced in the window: a stage counts on any of them.
+  const since = now - config.sourcingDays * 24 * 60 * 60 * 1000;
+  const enrolled = new Set(inputs.enrollments.filter((e) => Date.parse(e.createdAt) >= since).map((e) => e.candidateId));
+  const histories = await sourcingHistories(inputs.apps.filter((a) => a.candidate && enrolled.has(a.candidate.id)));
   return buildSourcing({
     jobIds: config.sourcingJobIds,
     enrollments: inputs.enrollments,
     templates: inputs.templates,
+    sequenceRoles: config.sourcingSequenceRoles,
+    sequenceUrl: config.sourcingSequenceUrl,
     apps: inputs.apps,
     histories,
     stagesByPlan: inputs.stagesByPlan,
     schedules,
     roleOf: roleFromApplication,
-    defaultSenders: config.sourcingDefaultSenders.map((email) => ({ email, name: (userByEmail.get(email) || {}).name || email })),
     now,
     days: config.sourcingDays,
     weekKey: (ms) => weekKey(ms, config.displayTimeZone),

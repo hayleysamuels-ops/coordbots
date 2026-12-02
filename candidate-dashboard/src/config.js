@@ -1,5 +1,6 @@
 "use strict";
 
+const { parseSequenceRoles } = require("./sourcing");
 const path = require("path");
 
 require("dotenv").config();
@@ -96,7 +97,6 @@ const SECTION_KEYS = [
   "interviewerTraining",
   "feedbackLeaderboard",
   "sourcingOutbound",
-  "sourcingConversion",
   "sourcingPipeline",
   "offersNotYetSent",
   "offersAwaitingAcceptance",
@@ -109,6 +109,8 @@ const SECTION_KEYS = [
 const RETIRED_SECTION_KEYS = {
   staleCandidates:
     "Stale Candidates is no longer its own section (2026-11-17): stale rows sit in the Action queue, marked \"stale\", with a Stale chip to show or hide them",
+  sourcingConversion:
+    "The Sourcing tab's conversion line is part of its funnel table since 2026-12-01; disable sourcingOutbound to hide the funnel",
 };
 
 // An interview name as matched by NO_FEEDBACK_INTERVIEWS: trimmed, lowercased,
@@ -326,13 +328,18 @@ const config = {
 
   // Sourcing tab (src/sourcing.js): on only where SOURCING_JOBS lists Ashby
   // job ids (Pace: Agent PM NY, Enterprise AE NY, Member of Technical Staff
-  // NY). The tab covers those jobs only; the shared filter narrows inside
-  // them. SOURCING_DEFAULT_SENDERS: sending mailboxes (emails) the "Sent by"
-  // selection starts on, listed even at zero. SOURCING_DAYS: how far back an
-  // enrollment's start counts.
+  // NY). Stage history is read from applications on those jobs.
+  // SOURCING_DAYS: how far back an enrollment's start counts.
   sourcingJobIds: exactList("SOURCING_JOBS", []),
-  sourcingDefaultSenders: list("SOURCING_DEFAULT_SENDERS", []),
   sourcingDays: number("SOURCING_DAYS", 90),
+  // Which role each sequence template belongs to, in the table's order:
+  // "Agent PM=<templateId>;MTS=<id>,<id>". The role comes from the sequence,
+  // never the candidate's application. A template with enrollments that
+  // isn't listed shows under "Other sequences".
+  sourcingSequenceRoles: parseSequenceRoles(process.env.SOURCING_SEQUENCE_ROLES),
+  // Link to one sequence in Ashby, with {id} for the template id. Unset: no
+  // links (the format hasn't been confirmed from a real link).
+  sourcingSequenceUrl: (process.env.SOURCING_SEQUENCE_URL || "").trim(),
   // A saved Ashby report giving sequences sent by reply received (Ashby has
   // no reply field on a sequence). Its id, from the report's URL; set in
   // Railway only. Unset: no reply line.
@@ -477,11 +484,13 @@ config.interviewerLoadEnabled = !config.disabledSections.includes("interviewerLo
 // never appears and nothing reads sequences; with every one of them in
 // DISABLED_SECTIONS, the same. Its own exception to DISABLED_SECTIONS being
 // display-only, for the same reason as the leaderboard (what it costs to read).
-const SOURCING_SECTION_KEYS = ["sourcingOutbound", "sourcingConversion", "sourcingPipeline"];
+const SOURCING_SECTION_KEYS = ["sourcingOutbound", "sourcingPipeline"];
 config.sourcingEnabled =
   config.sourcingJobIds.length > 0 && SOURCING_SECTION_KEYS.some((key) => !config.disabledSections.includes(key));
 if (!config.sourcingEnabled) {
   config.disabledSections = [...new Set([...config.disabledSections, ...SOURCING_SECTION_KEYS])];
+} else if (!config.sourcingSequenceRoles.length) {
+  console.warn("[config] Warning: SOURCING_SEQUENCE_ROLES is not set, so every sequence shows under \"Other sequences\". See .env.example.");
 }
 
 // Scorecard reminders (reminder-route.js): on with both settings. One

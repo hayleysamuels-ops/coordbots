@@ -1876,46 +1876,97 @@ button#refresh-btn.spinning {
 }
 
 /* ---- Sourcing tab (Pace only) ----
-   "Sent by" chips reuse .signal-chip (selected = ink fill). No hues: the
-   page shows counts, not states, so everything stays neutral (DESIGN.md
-   § Principles). */
-.sender-bar { margin: 18px 0 8px; }
-.sender-bar[hidden] { display: none; }
-.sender-bar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+   The funnel table follows the pacing model: a count column, then the
+   pass-through rate to the next stage, alternating. No hues: counts, not
+   states (DESIGN.md § Principles). Rates muted so the counts lead. */
+.fn-wrap {
+  overflow-x: auto;
+  margin: 4px 0 0;
 }
-.sender-bar-caption { margin: 8px 0 0; }
-.sender-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-/* Says out loud that a number is ours, not Ashby's. Neutral outline: an
-   entity-chip qualifier in mono uppercase, not a state. */
-.calc-tag {
-  display: inline-block;
-  vertical-align: middle;
-  margin-left: 8px;
-  padding: 2px 8px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-
-.sourcing-table .lb-count {
-  font-family: var(--font-mono);
+.fn-table {
+  width: 100%;
+  border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
-.sourcing-footnote { margin-top: 12px; }
+.fn-table th,
+.fn-table td {
+  padding: 10px 8px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-default);
+}
+.fn-table thead th {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  vertical-align: bottom;
+}
+.fn-table .fn-name {
+  text-align: left;
+  white-space: normal;
+  min-width: 180px;
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+.fn-count {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.fn-rate {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-left: 2px;
+  padding-right: 2px;
+}
+.fn-overall {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-secondary);
+  padding-left: 16px;
+}
+.fn-role .fn-name { font-weight: 600; }
+.fn-toggle {
+  all: unset;
+  cursor: pointer;
+  font-weight: 600;
+  padding-left: 16px;
+  position: relative;
+}
+.fn-toggle::before {
+  content: "\25B8";
+  position: absolute;
+  left: 0;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.fn-toggle[aria-expanded="true"]::before { content: "\25BE"; }
+.fn-toggle:hover { text-decoration: underline; }
+.fn-table .fn-seq th,
+.fn-table .fn-seq td { background: var(--surface-sunken); }
+.fn-seq .fn-name { padding-left: 24px; font-weight: 400; }
+.fn-seq-title { display: block; }
+.fn-seq-title a { color: var(--text-primary); }
+.fn-sender {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.fn-seq .fn-count { font-size: 14px; }
+.fn-total th,
+.fn-total td {
+  border-bottom: 0;
+  border-top: 2px solid var(--text-primary);
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .fn-table .fn-name { min-width: 128px; }
+  .fn-table th, .fn-table td { padding: 8px 5px; }
+}
 
 .pipeline-role + .pipeline-role {
   margin-top: 20px;
@@ -1948,58 +1999,16 @@ button#refresh-btn.spinning {
   color: var(--text-secondary);
 }
 .pipeline-role .column-sub { margin-top: 10px; }
-/* Outbound health strip: every sequence, every sender, never filtered.
-   Greys from the stage shades (data, not state); no state colour anywhere,
-   since there are no targets to be above or below. */
-.outbound-health {
-  margin: 14px 0 18px;
-  padding: 14px 0 16px;
+/* Outreach by week, under the funnel: whether any outreach is happening.
+   Greys from the stage shades (data, not state). */
+.outbound-activity {
+  margin: 24px 0 0;
+  padding: 16px 0 0;
   border-top: 1px solid var(--border-default);
-  border-bottom: 1px solid var(--border-default);
 }
-.outbound-health[hidden] { display: none; }
-.oh-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-}
-.oh-eyebrow,
-.oh-scope {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-.oh-scope { letter-spacing: 0.08em; color: var(--text-muted); }
-.oh-status {
-  margin: 8px 0 0;
-  font-size: 16px;
-  line-height: 1.4;
-}
-.oh-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 40px;
-  margin-top: 14px;
-}
-.oh-stat { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
-.oh-stat-label { font-size: 12px; color: var(--text-secondary); }
-.oh-stat-label .calc-tag { margin-left: 4px; padding: 0 6px; font-size: 10px; }
-.oh-stat-value {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 22px;
-  color: var(--text-primary);
-}
-.oh-stat-meta {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  color: var(--text-muted);
-}
+.outbound-activity[hidden] { display: none; }
+.oh-title { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.oh-status { margin: 0; font-size: 14px; }
 .oh-chart { margin-top: 18px; }
 .oh-chart-head {
   display: flex;
@@ -2008,7 +2017,6 @@ button#refresh-btn.spinning {
   gap: 4px 14px;
   margin-bottom: 8px;
 }
-.oh-chart-title { font-size: 12px; color: var(--text-secondary); margin-right: auto; }
 .oh-legend { display: inline-flex; gap: 14px; }
 .oh-key {
   display: inline-flex;
@@ -2065,9 +2073,6 @@ button#refresh-btn.spinning {
   max-width: 28px;
   height: 0;
 }
-.oh-bar.is-settling .oh-bar-replied {
-  background: repeating-linear-gradient(45deg, var(--stage-4) 0 3px, var(--stage-2) 3px 6px);
-}
 .oh-week-label,
 .oh-week-count {
   font-family: var(--font-mono);
@@ -2077,8 +2082,6 @@ button#refresh-btn.spinning {
 }
 .oh-week-label { margin-top: 4px; color: var(--text-muted); }
 .oh-week-count { color: var(--text-primary); line-height: 1.5; }
-.oh-week-count.is-settling { color: var(--text-muted); }
-.oh-week-none { color: var(--text-muted); font-size: 10px; white-space: normal; text-align: center; line-height: 1.3; }
 /* Row names for the counts: no bar, left-aligned, never squeezed. */
 .oh-week.oh-week-keys {
   flex: 0 0 auto;
@@ -2088,60 +2091,4 @@ button#refresh-btn.spinning {
 }
 .oh-week-keys .oh-bar-track { border-bottom-color: transparent; }
 .oh-week-keys .oh-week-count { color: var(--text-muted); }
-.oh-note { margin: 8px 0 0; }
 
-/* One collapsible section per role in Outbound. Closed, the summary carries
-   the headline numbers so roles compare without opening any. */
-.sourcing-role-block {
-  border-top: 1px solid var(--border-default);
-}
-.sourcing-role-block:last-of-type {
-  border-bottom: 1px solid var(--border-default);
-}
-.sourcing-role-block > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
-  padding: 12px 0 12px 22px;
-  position: relative;
-  cursor: pointer;
-  list-style: none;
-}
-.sourcing-role-block > summary::-webkit-details-marker { display: none; }
-.sourcing-role-block > summary::before {
-  content: "\25B8";
-  position: absolute;
-  left: 2px;
-  color: var(--text-secondary);
-}
-.sourcing-role-block[open] > summary::before { content: "\25BE"; }
-.sourcing-role-block > summary:hover .sourcing-role-name { text-decoration: underline; }
-.sourcing-role-block > summary:focus-visible {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 2px;
-  border-radius: var(--radius-control);
-}
-.sourcing-role-name {
-  font-weight: 600;
-  min-width: 240px;
-}
-.sourcing-role-headline {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-.sourcing-role-body { padding: 0 0 16px 22px; }
-.sourcing-to-screen {
-  margin: 14px 0 0;
-  font-size: 14px;
-  line-height: 1.6;
-}
-.sourcing-label { font-weight: 600; }
-.sourcing-to-screen .calc-tag { margin-left: 4px; }
-.sourcing-others-line { margin: 8px 0 0; color: var(--text-muted); }
-@media (max-width: 600px) {
-  .sourcing-role-name { min-width: 0; flex-basis: 100%; }
-  .sourcing-role-body { padding-left: 0; }
-}
